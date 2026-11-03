@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+:root {
+  font-family: "Noto Sans KR", sans-serif;
+  color: #111;
+  background: #f4f4f0;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html { scroll-behavior: smooth; scroll-padding-top: 104px; }
+body { margin: 0; min-width: 320px; }
+button, input, select { font: inherit; }
+button, a, input, select { -webkit-tap-highlight-color: transparent; }
+button:not(:disabled), select { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+::selection { color: #000; background: #ffe600; }
+:focus-visible { outline: 3px solid #ff4880; outline-offset: 5px; }
+.display { font-family: "Archivo Black", "Noto Sans KR", sans-serif; }
+.stroke-text { -webkit-text-stroke: 2px #000; color: transparent; }
+.hard-button { transition: transform 150ms, box-shadow 150ms; }
+.hard-button:hover:not(:disabled) { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 #000; }
+.hard-button:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: 0 0 0 #000; }
+.mountain-photo { filter: saturate(.7) contrast(1.05); }
+input[type="date"] { min-width: 0; }
+input[type="checkbox"], input[type="radio"] { accent-color: #000; width: 22px; height: 22px; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
