@@ -1,1 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#FFE600"/><path d="M12 12h10v18l18-18h14L32 34l23 18H39L22 38v14H12z" fill="#000"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <clipPath id="bar"><rect x="14" y="8" width="28" height="84" rx="14" /></clipPath>
+  </defs>
+  <rect x="14" y="8" width="28" height="84" rx="14" fill="#48B6EB" />
+  <path d="M82 22 L36 50 L82 78" fill="none" stroke="#E51C86" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M82 22 L36 50 L82 78" fill="none" stroke="#934C98" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#bar)" />
+</svg>

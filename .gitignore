@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 .DS_Store
 *.local
+public/api/_lib/config.php
+db/*.sqlite
