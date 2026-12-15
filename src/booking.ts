@@ -129,7 +129,8 @@ export async function request(path: string, body?: Record<string, unknown>): Pro
   const data: unknown = await response.json().catch(() => null)
   const record = typeof data === 'object' && data !== null && !Array.isArray(data) ? data as Record<string, unknown> : null
   if (!response.ok) {
-    throw new ApiError(typeof record?.error === 'string' ? record.error : `요청을 처리하지 못했습니다. (오류 ${response.status})`, response.status)
+    const base = typeof record?.error === 'string' ? record.error : `요청을 처리하지 못했습니다. (오류 ${response.status})`
+    throw new ApiError(typeof record?.code === 'string' ? `${base} (오류 코드: ${record.code})` : base, response.status)
   }
   if (record === null) throw invalidResponse()
   return record

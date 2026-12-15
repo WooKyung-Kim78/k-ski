@@ -84,6 +84,8 @@ test('server error messages and status codes reach the UI', async () => {
   await assert.rejects(fetchMyReservations(), error => error instanceof ApiError && error.status === 422 && error.message === '시즌 내 예약 가능한 날짜를 선택해 주세요.')
   respondWith(502, '<html>Bad Gateway</html>')
   await assert.rejects(fetchMyReservations(), error => error instanceof ApiError && error.status === 502 && /502/.test(error.message))
+  respondWith(500, { error: '서버 오류가 발생했습니다.', code: 'db_table_missing' })
+  await assert.rejects(fetchMyReservations(), error => error instanceof ApiError && error.status === 500 && /서버 오류가 발생했습니다\. \(오류 코드: db_table_missing\)/.test(error.message))
 })
 
 test('malformed success responses are rejected instead of rendered', async () => {

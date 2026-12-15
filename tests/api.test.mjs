@@ -61,6 +61,14 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
     assert.deepEqual(php, [SEASON_START, SEASON_END, [...studentCounts], [...lessonHours], [...startTimes], LONG_LESSON_HOURS, LONG_LESSON_EARLIEST_START, [...liftHourOptions], [...equipmentCounts], [...clothingCounts], Object.fromEntries(Object.entries(lessonPrices)), [...reservationStatuses]])
   })
 
+  test('unexpected failures get a non-sensitive code that tells config and database problems apart', () => {
+    const script = `require 'public/api/_lib/bootstrap.php';
+      $table = new PDOException('missing'); (new ReflectionProperty($table, 'code'))->setValue($table, '42S02');
+      $login = new PDOException('denied'); (new ReflectionProperty($login, 'code'))->setValue($login, 1045);
+      echo json_encode([failure_code(new RuntimeException('api/_lib/config.php is missing. Copy it.')), failure_code($table), failure_code($login), failure_code(new PDOException('other')), failure_code(new LogicException('x'))]);`
+    assert.deepEqual(JSON.parse(execFileSync('php', ['-r', script], { cwd: root, encoding: 'utf8' })), ['config_missing', 'db_table_missing', 'db_connect', 'db_error', 'server_error'])
+  })
+
   test('a reservation creates an account, signs in and is priced by the server', async () => {
     const guest = client()
     const created = await book(guest, { lessonPrice: 1 }, account)

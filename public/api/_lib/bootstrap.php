@@ -156,6 +156,27 @@ function handle(array $routes): never
         respond($error->status, ['error' => $error->getMessage()]);
     } catch (Throwable $error) {
         error_log('[k-ski] ' . $error);
-        respond(500, ['error' => '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.']);
+        respond(500, ['error' => '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.', 'code' => failure_code($error)]);
     }
+}
+
+/**
+ * A short, non-sensitive label for an unexpected failure so a missing config file, a wrong DB login or a
+ * missing table can be told apart without reading server logs.
+ */
+function failure_code(Throwable $error): string
+{
+    if ($error instanceof PDOException) {
+        $state = (string) $error->getCode();
+        return match (true) {
+            $state === '42S02' => 'db_table_missing',
+            $state === '42S22' => 'db_column_missing',
+            in_array($state, ['1044', '1045', '1049', '2002', '2006'], true) => 'db_connect',
+            default => 'db_error',
+        };
+    }
+    if ($error instanceof RuntimeException && str_contains($error->getMessage(), 'config.php is missing')) {
+        return 'config_missing';
+    }
+    return 'server_error';
 }
