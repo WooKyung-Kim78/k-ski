@@ -41,15 +41,49 @@ export interface StaffReservation extends LessonFields {
   paidTotal?: number
 }
 
+export interface NotifySettings {
+  emailEnabled: boolean
+  emailTo: string
+  smtpHost: string
+  smtpPort: number
+  smtpSecure: SmtpSecure
+  smtpUser: string
+  smtpPasswordSet: boolean
+  sheetEnabled: boolean
+  sheetUrl: string
+  sheetSecretSet: boolean
+  emailLast: string
+  sheetLast: string
+}
+
+export type SmtpSecure = 'ssl' | 'tls' | 'none'
+
+export interface NotifySettingsEdit {
+  emailEnabled: boolean
+  emailTo: string
+  smtpHost: string
+  smtpPort: number
+  smtpSecure: SmtpSecure
+  smtpUser: string
+  // Left empty, the stored passwords and secrets are kept.
+  smtpPassword: string
+  sheetEnabled: boolean
+  sheetUrl: string
+  sheetSecret: string
+}
+
 export interface AdminState {
   staff: StaffAccount | null
   setupNeeded: boolean
   reservations: StaffReservation[]
   staffList: StaffAccount[]
+  // Only admins receive the notification settings.
+  settings: NotifySettings | null
 }
 
 export interface ReservationEdit extends LessonFields {
   id: string
+  email: string
   status: ReservationStatus
   adminNote: string
   progress: string
@@ -78,12 +112,23 @@ function isStaffReservation(value: unknown): value is StaffReservation {
     && (item.deliveredAt === null || typeof item.deliveredAt === 'string')
 }
 
+function isNotifySettings(value: unknown): value is NotifySettings {
+  if (typeof value !== 'object' || value === null) return false
+  const item = value as Record<string, unknown>
+  return typeof item.emailEnabled === 'boolean' &&   typeof item.emailTo === 'string'
+    && typeof item.smtpHost === 'string' && typeof item.smtpPort === 'number' && (item.smtpSecure === 'ssl' || item.smtpSecure === 'tls' || item.smtpSecure === 'none')
+    && typeof item.smtpUser === 'string' && typeof item.smtpPasswordSet === 'boolean'
+    && typeof item.sheetEnabled === 'boolean' && typeof item.sheetUrl === 'string' && typeof item.sheetSecretSet === 'boolean'
+    && typeof item.emailLast === 'string' && typeof item.sheetLast === 'string'
+}
+
 function toState(data: Record<string, unknown>): AdminState {
-  const { staff, setupNeeded, reservations, staffList } = data
+  const { staff, setupNeeded, reservations, staffList, settings } = data
   if ((staff !== null && !isStaffAccount(staff)) || typeof setupNeeded !== 'boolean'
     || !Array.isArray(reservations) || !reservations.every(isStaffReservation)
-    || !Array.isArray(staffList) || !staffList.every(isStaffAccount)) throw invalidResponse()
-  return { staff, setupNeeded, reservations, staffList }
+    || !Array.isArray(staffList) || !staffList.every(isStaffAccount)
+    || (settings !== null && !isNotifySettings(settings))) throw invalidResponse()
+  return { staff, setupNeeded, reservations, staffList, settings }
 }
 
 export async function fetchAdminState() {
@@ -102,3 +147,5 @@ export const updateReservation = (edit: ReservationEdit) => act('update_reservat
 export const assignReservation = (id: string, staffId: number | null) => act('assign', { id, staffId })
 export const createInstructor = (input: { username: string; displayName: string; password: string }) => act('create_staff', input)
 export const updateInstructor = (id: number, changes: { displayName?: string; password?: string; active?: boolean }) => act('update_staff', { id, ...changes })
+export const saveNotifySettings = (settings: NotifySettingsEdit) => act('save_settings', { ...settings })
+export const sendTestNotification = () => act('test_notify')

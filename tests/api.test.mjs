@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { clothingCounts, equipmentCounts, lessonHours, lessonPrices, LONG_LESSON_EARLIEST_START, LONG_LESSON_HOURS, liftHourOptions, reservationStatuses, SEASON_END, SEASON_START, startTimes, studentCounts } from '../src/booking.ts'
+import { promisify } from 'node:util'
+import { allowedStarts, clothingCounts, disciplines, equipmentCounts, experiences, helmetCounts, holidays, isLessonFields, lessonHours, lessonPrices, liftHourOptions, reservationStatuses, SEASON_END, SEASON_START, startTimes, studentCounts, WEEKEND_SURCHARGE } from '../src/booking.ts'
 
 const root = new URL('..', import.meta.url)
 const phpAvailable = (() => { try { execFileSync('php', ['-v']); return true } catch { return false } })()
+// Asynchronous, so the event loop stays free to serve the fake SMTP server the script talks to.
+const runPhp = (script, ...args) => promisify(execFile)('php', ['-r', script, ...args], { cwd: root, encoding: 'utf8' })
 const SETUP_KEY = 'test-setup-key-1234'
 
 describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
@@ -15,16 +19,20 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
   const base = `http://127.0.0.1:${port}/api`
   let server
   let tempDir
+  let databaseFile
+  let notifyDir
 
   before(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'k-ski-api-'))
+    databaseFile = join(tempDir, 'test.sqlite')
+    notifyDir = join(tempDir, 'notify')
     server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'db/dev-router.php'], {
       cwd: root,
-      env: { ...process.env, KSKI_DB_DSN: `sqlite:${join(tempDir, 'test.sqlite')}`, KSKI_TODAY: '2027-01-05', KSKI_ADMIN_SETUP_KEY: SETUP_KEY },
+      env: { ...process.env, KSKI_DB_DSN: `sqlite:${databaseFile}`, KSKI_NOTIFY_DIR: notifyDir, KSKI_TODAY: '2027-01-05', KSKI_ADMIN_SETUP_KEY: SETUP_KEY },
       stdio: 'ignore',
     })
     for (let attempt = 0; attempt < 50; attempt++) {
-      try { await fetch(`${base}/reservations.php`); return } catch { await new Promise(resolve => setTimeout(resolve, 100)) }
+      try { await fetch(`${base}/admin.php`); return } catch { await new Promise(resolve => setTimeout(resolve, 100)) }
     }
     throw new Error('PHP server did not start')
   })
@@ -34,7 +42,7 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
     rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   })
 
-  // A tiny browser: keeps one cookie per name so customer and staff sessions can coexist.
+  // A tiny browser: keeps one cookie per name so staff sessions persist between calls.
   function client() {
     const jar = new Map()
     async function call(path, body, headers = {}) {
@@ -52,13 +60,23 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
     return { call }
   }
 
-  const lesson = { date: '2027-01-10', startTime: '11:00', hours: 2, students: 2, liftHours: 3, equipment: 1, clothing: 0, name: '김스키', phone: '010-1234-5678' }
-  const account = { email: ' Ski@Example.com ', password: 'winter2027' }
-  const book = (who, fields = {}, credentials = {}) => who.call('reservations.php', { action: 'create', ...lesson, ...fields, ...credentials })
+  // 2027-01-12 is a Tuesday, so the lesson fee is the weekday price.
+  const lesson = {
+    date: '2027-01-12', startTime: '11:00', hours: 2, students: 2, studentKids: true, studentAdults: false, discipline: 'ski', experience: 'basic',
+    liftHours: 3, equipment: 1, clothing: 0, helmet: 2, inquiry: '  주차장 위치가 궁금해요  ', name: '김스키', phone: '010-1234-5678', email: ' Applicant@Example.com ', privacyAgreed: true,
+  }
+  const quote = (who, fields = {}) => who.call('reservations.php', { action: 'create', ...lesson, ...fields })
+  const files = (prefix) => existsSync(notifyDir) ? readdirSync(notifyDir).filter(name => name.startsWith(prefix)).sort() : []
+  const read = (name) => readFileSync(join(notifyDir, name), 'utf8')
+  async function waitForFiles(prefix, count) {
+    for (let attempt = 0; attempt < 40 && files(prefix).length < count; attempt++) await new Promise(resolve => setTimeout(resolve, 100))
+    return files(prefix)
+  }
+  const sql = (statement, ...params) => execFileSync('php', ['-r', '$pdo = new PDO("sqlite:" . $argv[1]); $pdo->prepare($argv[2])->execute(array_slice($argv, 3));', '--', databaseFile, statement, ...params])
 
   test('PHP rules match the TypeScript catalog', () => {
-    const php = JSON.parse(execFileSync('php', ['-r', "require 'public/api/_lib/rules.php'; echo json_encode([SEASON_START, SEASON_END, STUDENT_COUNTS, LESSON_HOURS, START_TIMES, LONG_LESSON_HOURS, LONG_LESSON_EARLIEST_START, LIFT_HOURS, EQUIPMENT_COUNTS, CLOTHING_COUNTS, LESSON_PRICES, RESERVATION_STATUSES], JSON_UNESCAPED_UNICODE);"], { cwd: root, encoding: 'utf8' }))
-    assert.deepEqual(php, [SEASON_START, SEASON_END, [...studentCounts], [...lessonHours], [...startTimes], LONG_LESSON_HOURS, LONG_LESSON_EARLIEST_START, [...liftHourOptions], [...equipmentCounts], [...clothingCounts], Object.fromEntries(Object.entries(lessonPrices)), [...reservationStatuses]])
+    const php = JSON.parse(execFileSync('php', ['-r', "require 'public/api/_lib/rules.php'; echo json_encode([SEASON_START, SEASON_END, STUDENT_COUNTS, LESSON_HOURS, START_TIMES, ALLOWED_STARTS, LIFT_HOURS, EQUIPMENT_COUNTS, CLOTHING_COUNTS, HELMET_COUNTS, DISCIPLINES, EXPERIENCES, LESSON_PRICES, WEEKEND_SURCHARGE, HOLIDAYS, RESERVATION_STATUSES], JSON_UNESCAPED_UNICODE);"], { cwd: root, encoding: 'utf8' }))
+    assert.deepEqual(php, [SEASON_START, SEASON_END, [...studentCounts], [...lessonHours], [...startTimes], allowedStarts, [...liftHourOptions], [...equipmentCounts], [...clothingCounts], [...helmetCounts], disciplines, experiences, Object.fromEntries(Object.entries(lessonPrices)), WEEKEND_SURCHARGE, holidays, [...reservationStatuses]])
   })
 
   test('unexpected failures get a non-sensitive code that tells config and database problems apart', () => {
@@ -69,111 +87,99 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
     assert.deepEqual(JSON.parse(execFileSync('php', ['-r', script], { cwd: root, encoding: 'utf8' })), ['config_missing', 'db_table_missing', 'db_connect', 'db_error', 'server_error'])
   })
 
-  test('a reservation creates an account, signs in and is priced by the server', async () => {
-    const guest = client()
-    const created = await book(guest, { lessonPrice: 1 }, account)
+  test('a quote request needs no account and is priced by the server', async () => {
+    const created = await quote(client(), { lessonPrice: 1 })
     assert.equal(created.status, 200, JSON.stringify(created.body))
-    assert.equal(created.body.email, 'ski@example.com')
-    assert.equal(created.body.reservation.lessonPrice, 200000)
-    assert.equal(created.body.reservation.phone, '01012345678')
-    assert.equal(created.body.reservation.status, 'received')
-    assert.equal('adminNote' in created.body.reservation, false)
-
-    const mine = await guest.call('reservations.php')
-    assert.deepEqual(mine.body, { email: 'ski@example.com', reservations: [created.body.reservation] })
+    const item = created.body.reservation
+    assert.equal(item.lessonPrice, 200000)
+    assert.equal(item.phone, '01012345678')
+    assert.equal(item.status, 'received')
+    assert.deepEqual([item.studentKids, item.studentAdults, item.discipline, item.experience, item.liftHours, item.helmet, item.inquiry], [true, false, 'ski', 'basic', 3, 2, '주차장 위치가 궁금해요'])
+    assert.equal(isLessonFields(item), true)
+    assert.equal(Object.keys(item).some(key => /email|password|adminNote|amount|deposit|fee/i.test(key)), false)
   })
 
-  test('an existing email requires its original password', async () => {
-    const other = client()
-    const wrong = await book(other, { startTime: '14:00' }, { email: 'ski@example.com', password: 'not-the-password' })
-    assert.equal(wrong.status, 401)
-    assert.equal((await other.call('reservations.php')).body.email, null)
-
-    const right = await book(other, { startTime: '14:00' }, { email: 'ski@example.com', password: 'winter2027' })
-    assert.equal(right.status, 200)
-    assert.equal((await other.call('reservations.php')).body.reservations.length, 2)
+  test('weekends and public holidays cost 10,000 won more per student', async () => {
+    const cases = [
+      [{ date: '2027-01-16', name: '토요일' }, 220000],
+      [{ date: '2027-01-17', students: 1, name: '일요일' }, 170000],
+      [{ date: '2027-02-09', students: 3, hours: 4, startTime: '13:00', name: '대체공휴일' }, 420000],
+      [{ date: '2027-03-01', name: '삼일절' }, 220000],
+    ]
+    for (const [fields, price] of cases) {
+      const result = await quote(client(), { startTime: '13:00', ...fields })
+      assert.equal(result.status, 200, JSON.stringify(result.body))
+      assert.equal(result.body.reservation.lessonPrice, price, fields.name)
+    }
   })
 
-  test('signed-in customers can book without re-entering credentials', async () => {
-    const user = client()
-    await user.call('auth.php', { action: 'login', email: 'ski@example.com', password: 'winter2027' })
-    const booked = await book(user, { startTime: '18:30', hours: 4, liftHours: 4, equipment: 3, clothing: 3 })
-    assert.equal(booked.status, 200)
-    assert.equal(booked.body.reservation.lessonPrice, 360000)
-    assert.equal((await book(client(), { startTime: '18:30' })).status, 401)
-  })
-
-  test('login, logout and cancellation are scoped to the account', async () => {
-    const owner = client()
-    assert.equal((await owner.call('auth.php', { action: 'login', email: 'ski@example.com', password: 'nope-nope' })).status, 401)
-    const loggedIn = await owner.call('auth.php', { action: 'login', email: 'SKI@example.com', password: 'winter2027' })
-    assert.equal(loggedIn.status, 200)
-    assert.equal(loggedIn.body.reservations.length, 3)
-    const target = loggedIn.body.reservations.find(item => item.startTime === '18:30').id
-
-    const stranger = client()
-    await book(stranger, { date: '2027-01-11' }, { email: 'other@example.com', password: 'another-pass' })
-    assert.equal((await stranger.call('reservations.php', { action: 'cancel', id: target })).status, 404)
-
-    const cancelled = await owner.call('reservations.php', { action: 'cancel', id: target })
-    assert.equal(cancelled.status, 200)
-    assert.equal(cancelled.body.reservations.length, 2)
-    assert.equal((await owner.call('reservations.php', { action: 'cancel', id: target })).status, 404)
-
-    await owner.call('auth.php', { action: 'logout' })
-    assert.deepEqual((await owner.call('reservations.php')).body, { email: null, reservations: [] })
-    assert.equal((await owner.call('reservations.php', { action: 'cancel', id: target })).status, 401)
+  test('the old customer login and reservation list are gone', async () => {
+    assert.equal((await fetch(`${base}/auth.php`)).status, 404)
+    assert.equal((await client().call('reservations.php')).status, 405)
+    assert.equal((await client().call('reservations.php', { action: 'cancel', id: 'x' })).status, 400)
+    assert.equal((await client().call('reservations.php', { action: 'login', email: 'a@b.co', password: 'password1' })).status, 400)
   })
 
   test('no start time is ever full, even for the same slot or earlier today', async () => {
-    const slot = { date: '2027-02-01', startTime: '09:00', hours: 2 }
-    for (let i = 0; i < 10; i++) {
-      const result = await book(client(), slot, { email: `team${i}@example.com`, password: 'password1' })
-      assert.equal(result.status, 200, `booking ${i + 1}`)
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await quote(client(), { date: '2027-02-02', startTime: '09:00', name: `팀${i}` })).status, 200, `request ${i + 1}`)
     }
-    const today = await book(client(), { date: '2027-01-05', startTime: '09:00' }, { email: 'today@example.com', password: 'password1' })
-    assert.equal(today.status, 200)
+    assert.equal((await quote(client(), { date: '2027-01-05', startTime: '09:00', name: '오늘' })).status, 200)
   })
 
   test('invalid input and unsafe requests are rejected', async () => {
     const guest = client()
-    const credentials = { email: 'valid@example.com', password: 'password1' }
     const cases = [
-      { hours: 3, startTime: '12:00' },
-      { hours: 4, startTime: '09:00' },
+      { hours: 3, startTime: '09:00' },
+      { hours: 3, startTime: '11:00' },
+      { hours: 3, startTime: '15:00' },
+      { hours: 4, startTime: '18:30' },
+      { startTime: '10:00' },
+      { startTime: '12:00' },
+      { startTime: '14:00' },
+      { startTime: '16:00' },
+      { startTime: 1100 },
       { date: '2027-01-04' },
       { date: '2027-04-01' },
       { date: '2027-02-30' },
-      { startTime: '16:00' },
-      { startTime: 1100 },
       { students: 4 },
       { students: '2' },
       { hours: 5 },
+      { liftHours: 1 },
       { liftHours: 5 },
-      { liftHours: 0 },
       { equipment: 4 },
       { clothing: -1 },
+      { helmet: 4 },
+      { studentKids: false, studentAdults: false },
+      { studentKids: 'true' },
+      { studentKids: undefined },
+      { discipline: 'snow' },
+      { discipline: '' },
+      { discipline: undefined },
+      { experience: 'expert' },
+      { experience: undefined },
+      { inquiry: 'x'.repeat(1001) },
+      { inquiry: 5 },
       { name: '   ' },
       { phone: '02-123-4567' },
+      { email: 'not-an-email' },
+      { email: '' },
+      { email: 5 },
+      { email: undefined },
+      { privacyAgreed: false },
+      { privacyAgreed: 'true' },
+      { privacyAgreed: undefined },
     ]
     for (const input of cases) {
-      assert.equal((await book(guest, input, credentials)).status, 422, JSON.stringify(input))
+      assert.equal((await quote(guest, input)).status, 422, JSON.stringify(input))
     }
-    assert.equal((await book(guest, { hours: 3, startTime: '13:00' }, credentials)).status, 200)
-    assert.equal((await book(guest, {}, { email: 'bad', password: 'password1' })).status, 422)
-    assert.equal((await book(guest, {}, { email: 'short@example.com', password: 'short' })).status, 422)
-    assert.equal((await guest.call('reservations.php', { action: 'create', ...lesson, ...credentials }, { 'X-Requested-With': '' })).status, 403)
+    for (const input of [{ hours: 3, startTime: '13:00' }, { hours: 3, startTime: '18:30' }, { hours: 4, startTime: '15:00' }, { liftHours: 0, studentKids: false, studentAdults: true, discipline: 'board', experience: 'advanced', inquiry: '' }]) {
+      const accepted = await quote(guest, { name: '허용', ...input })
+      assert.equal(accepted.status, 200, JSON.stringify(input) + JSON.stringify(accepted.body))
+    }
+    assert.equal((await guest.call('reservations.php', { action: 'create', ...lesson }, { 'X-Requested-With': '' })).status, 403)
     assert.equal((await guest.call('reservations.php', { action: 'drop' })).status, 400)
     assert.equal((await fetch(`${base}/_lib/config.sample.php`)).status, 404)
-  })
-
-  test('repeated wrong passwords lock the email for 15 minutes', async () => {
-    const attacker = client()
-    await book(client(), { date: '2027-03-01' }, { email: 'target@example.com', password: 'correct-horse' })
-    for (let i = 0; i < 5; i++) {
-      assert.equal((await attacker.call('auth.php', { action: 'login', email: 'target@example.com', password: `guess-${i}` })).status, 401)
-    }
-    assert.equal((await attacker.call('auth.php', { action: 'login', email: 'target@example.com', password: 'correct-horse' })).status, 429)
   })
 
   describe('admin and instructors', () => {
@@ -186,7 +192,7 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
 
     test('staff data requires a login and the first admin needs the setup key', async () => {
       const anonymous = await client().call('admin.php')
-      assert.deepEqual(anonymous.body, { staff: null, setupNeeded: true, reservations: [], staffList: [] })
+      assert.deepEqual(anonymous.body, { staff: null, setupNeeded: true, reservations: [], staffList: [], settings: null })
       assert.equal((await staffCall(client(), 'update_staff', { id: 1 })).status, 401)
 
       const setup = { username: 'Owner', displayName: '대표', password: 'owner-pass-1' }
@@ -201,13 +207,33 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       assert.equal((await client().call('admin.php')).body.setupNeeded, false)
     })
 
-    test('the admin sees every reservation with contact details', async () => {
+    test('the admin sees every quote request with contact details and the new fields', async () => {
       const state = (await admin.call('admin.php')).body
-      const first = state.reservations.find(item => item.email === 'ski@example.com' && item.startTime === '11:00')
+      const first = state.reservations.find(item => item.name === '김스키' && item.startTime === '11:00')
       assert.ok(first)
       assert.equal(first.adminNote, '')
       assert.equal(first.staffId, null)
+      assert.equal(first.email, 'applicant@example.com')
+      assert.equal(first.inquiry, '주차장 위치가 궁금해요')
+      assert.equal(state.reservations.every(isLessonFields), true)
       reservationId = first.id
+    })
+
+    test('requests saved before the timetable change stay readable and editable', async () => {
+      sql("INSERT INTO reservations (id, lesson_date, start_time, hours, students, lift_hours, equipment, clothing, name, phone, lesson_price, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        'legacy-1', '2027-01-16', '10:00', '2', '1', '2', '0', '0', '옛날신청', '01055556666', '160000', 'received', '2026-12-10 10:00:00', '2026-12-10 10:00:00')
+      const legacy = (await admin.call('admin.php')).body.reservations.find(item => item.id === 'legacy-1')
+      assert.equal(isLessonFields(legacy), true)
+      assert.deepEqual([legacy.startTime, legacy.discipline, legacy.experience, legacy.studentKids, legacy.helmet, legacy.inquiry, legacy.email], ['10:00', '', '', false, 0, '', ''])
+
+      const confirmed = await staffCall(admin, 'update_reservation', { ...legacy, status: 'confirmed' })
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body))
+      const saved = confirmed.body.reservations.find(item => item.id === 'legacy-1')
+      assert.deepEqual([saved.status, saved.startTime, saved.lessonPrice], ['confirmed', '10:00', 160000], 'the price that was quoted does not change')
+      assert.equal((await staffCall(admin, 'update_reservation', { ...legacy, startTime: '12:00' })).status, 422, 'a changed start time must follow the new timetable')
+      const moved = await staffCall(admin, 'update_reservation', { ...legacy, startTime: '09:00', discipline: 'ski', experience: 'beginner', studentKids: true })
+      assert.equal(moved.body.reservations.find(item => item.id === 'legacy-1').lessonPrice, 160000)
+      sql('DELETE FROM reservations WHERE id = ?', 'legacy-1')
     })
 
     test('the admin creates instructor accounts and hands reservations over', async () => {
@@ -221,6 +247,7 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       const login = await staffCall(instructor, 'login', { username: 'Coach.Kim', password: 'teacher-pass' })
       assert.equal(login.status, 200)
       assert.deepEqual(login.body.reservations, [], 'nothing is visible until reservations are handed over')
+      assert.equal(login.body.settings, null, 'instructors never receive the notification settings')
 
       assert.equal((await staffCall(admin, 'assign', { id: reservationId, staffId: 99999 })).status, 422)
       assert.equal((await staffCall(admin, 'assign', { id: reservationId, staffId: instructorId })).status, 200)
@@ -228,22 +255,23 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       assert.equal(mine.length, 1)
       assert.equal(mine[0].id, reservationId)
       assert.equal(mine[0].phone, '01012345678')
-      assert.equal('email' in mine[0] || 'lessonPrice' in mine[0], false, 'instructors do not receive the email or price')
+      assert.deepEqual([mine[0].studentKids, mine[0].discipline, mine[0].experience, mine[0].helmet, mine[0].inquiry], [true, 'ski', 'basic', 2, '주차장 위치가 궁금해요'], 'instructors see who they will teach')
+      assert.equal('email' in mine[0] || 'lessonPrice' in mine[0], false, 'instructors do not receive the price')
     })
 
     test('instructors cannot use admin actions', async () => {
-      for (const [action, body] of [['assign', { id: reservationId, staffId: null }], ['update_reservation', { id: reservationId }], ['create_staff', {}], ['update_staff', { id: instructorId }]]) {
+      for (const [action, body] of [['assign', { id: reservationId, staffId: null }], ['update_reservation', { id: reservationId }], ['create_staff', {}], ['update_staff', { id: instructorId }], ['save_settings', { emailEnabled: false }], ['test_notify', {}]]) {
         assert.equal((await staffCall(instructor, action, body)).status, 403, action)
       }
-      const customerOnly = client()
-      await customerOnly.call('auth.php', { action: 'login', email: 'ski@example.com', password: 'winter2027' })
-      assert.equal((await customerOnly.call('admin.php')).body.staff, null, 'a customer session is not a staff session')
     })
 
     test('the admin edits a reservation and adds extra content the instructor can read', async () => {
       const state = (await admin.call('admin.php')).body
       const current = state.reservations.find(item => item.id === reservationId)
-      const edit = { id: reservationId, date: '2027-01-12', startTime: '14:00', hours: 3, students: 3, liftHours: 4, equipment: 2, clothing: 1, name: '김스키(수정)', phone: '010-9999-8888', status: 'confirmed', adminNote: '  주차장에서 만나기  ' }
+      const edit = {
+        id: reservationId, date: '2027-01-12', startTime: '13:00', hours: 3, students: 3, studentKids: false, studentAdults: true, discipline: 'board', experience: 'advanced',
+        liftHours: 0, equipment: 2, clothing: 1, helmet: 1, inquiry: '수정한 문의', name: '김스키(수정)', phone: '010-9999-8888', status: 'confirmed', adminNote: '  주차장에서 만나기  ',
+      }
       const saved = await staffCall(admin, 'update_reservation', edit)
       assert.equal(saved.status, 200, JSON.stringify(saved.body))
       const updated = saved.body.reservations.find(item => item.id === reservationId)
@@ -251,9 +279,10 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
 
       const mine = (await instructor.call('admin.php')).body.reservations[0]
       assert.equal(mine.adminNote, '주차장에서 만나기')
-      assert.equal(mine.startTime, '14:00')
+      assert.equal(mine.startTime, '13:00')
 
-      assert.equal((await staffCall(admin, 'update_reservation', { ...edit, hours: 3, startTime: '10:00' })).status, 422)
+      assert.equal((await staffCall(admin, 'update_reservation', { ...edit, hours: 3, startTime: '11:00' })).status, 422)
+      assert.equal((await staffCall(admin, 'update_reservation', { ...edit, discipline: 'snow' })).status, 422)
       assert.equal((await staffCall(admin, 'update_reservation', { ...edit, status: 'done' })).status, 422)
       assert.equal((await staffCall(admin, 'update_reservation', { ...edit, adminNote: 'x'.repeat(2001) })).status, 422)
       assert.equal((await staffCall(admin, 'update_reservation', { ...edit, id: 'missing' })).status, 404)
@@ -278,32 +307,152 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       const kept = await staffCall(admin, 'update_reservation', { ...bare, progress: '중급' })
       const row = kept.body.reservations.find(entry => entry.id === reservationId)
       assert.deepEqual([row.progress, row.liftAmount, row.deposit, row.instructorFee], ['중급', 60000, 100000, 250000], 'fields left out of a request keep their values')
+      assert.deepEqual([row.discipline, row.experience, row.studentAdults, row.helmet, row.inquiry], ['board', 'advanced', true, 1, '수정한 문의'], 'quote fields left out of a request keep their values')
 
       const mine = (await instructor.call('admin.php')).body.reservations[0]
       assert.deepEqual([mine.progress, mine.age, mine.neededEquipment], ['중급', '9세', '스키 120cm'])
       assert.equal(Object.keys(mine).some(key => /amount|deposit|balance|paid|fee|price/i.test(key)), false, 'instructors never receive money fields')
-      const customer = client()
-      await customer.call('auth.php', { action: 'login', email: 'ski@example.com', password: 'winter2027' })
-      const theirs = (await customer.call('reservations.php')).body.reservations.find(entry => entry.id === reservationId)
-      assert.equal(Object.keys(theirs).some(key => /amount|deposit|balance|paid|fee|progress|age|neededEquipment/i.test(key)), false, 'customers never receive staff-only fields')
 
       for (const bad of [{ liftAmount: -1 }, { liftAmount: '1000' }, { deposit: 1.5 }, { discountAmount: 9999999 }, { instructorFee: 'x' }, { progress: 'x'.repeat(201) }, { age: 7 }]) {
         assert.equal((await staffCall(admin, 'update_reservation', { ...base, ...bad })).status, 422, JSON.stringify(bad))
       }
     })
 
-    test('customers see the new status and cannot cancel completed lessons', async () => {
-      const customer = client()
-      await customer.call('auth.php', { action: 'login', email: 'ski@example.com', password: 'winter2027' })
-      const listed = (await customer.call('reservations.php')).body.reservations.find(item => item.id === reservationId)
-      assert.equal(listed.status, 'confirmed')
-      assert.equal(listed.date, '2027-01-12')
-      assert.equal('adminNote' in listed, false, 'customers never see internal notes')
+    test('notification settings are admin-only, validated and never reveal the sheet secret', async () => {
+      const initial = (await admin.call('admin.php')).body.settings
+      assert.deepEqual(initial, { emailEnabled: false, emailTo: '', smtpHost: '', smtpPort: 465, smtpSecure: 'ssl', smtpUser: '', smtpPasswordSet: false, sheetEnabled: false, sheetUrl: '', sheetSecretSet: false, emailLast: '', sheetLast: '' })
+      assert.equal((await staffCall(admin, 'test_notify')).status, 422, 'nothing is switched on yet')
 
-      const state = (await admin.call('admin.php')).body
-      const done = state.reservations.find(item => item.id === reservationId)
-      await staffCall(admin, 'update_reservation', { ...done, status: 'completed' })
-      assert.equal((await customer.call('reservations.php', { action: 'cancel', id: reservationId })).status, 404)
+      const sheetUrl = 'https://script.google.com/macros/s/AKfycbxTEST/exec'
+      for (const bad of [
+        { emailEnabled: true },
+        { emailEnabled: 'yes' },
+        { emailTo: 'not-an-email' },
+        { emailTo: 'a@example.com, b@example.com, c@example.com, d@example.com, e@example.com, f@example.com' },
+        { sheetEnabled: true },
+        { sheetUrl: 'http://script.google.com/macros/s/x/exec' },
+        { sheetUrl: 'https://example.com/macros/s/x/exec' },
+        { sheetUrl: 'https://script.google.com@evil.example/exec' },
+        { sheetSecret: 'x'.repeat(101) },
+        { smtpHost: 'smtp.gmail.com/evil' },
+        { smtpHost: 'bad host' },
+        { smtpPort: 0 },
+        { smtpPort: '465' },
+        { smtpSecure: 'plain' },
+        { smtpHost: 'smtp.example.com', smtpSecure: 'none' },
+        { smtpUser: 'a\r\nBcc: x@example.com' },
+        { smtpPassword: 'x'.repeat(201) },
+      ]) {
+        assert.equal((await staffCall(admin, 'save_settings', bad)).status, 422, JSON.stringify(bad))
+      }
+      assert.deepEqual((await admin.call('admin.php')).body.settings, initial, 'rejected requests change nothing')
+
+      const saved = await staffCall(admin, 'save_settings', { emailEnabled: true, emailTo: ' Owner@Example.com; staff@example.com ', smtpHost: ' SMTP.Gmail.com ', smtpPort: 587, smtpSecure: 'tls', smtpUser: 'shop@gmail.com', smtpPassword: 'app-password-1', sheetEnabled: true, sheetUrl, sheetSecret: 'sheet-secret-1' })
+      assert.equal(saved.status, 200, JSON.stringify(saved.body))
+      assert.deepEqual(saved.body.settings, { emailEnabled: true, emailTo: 'owner@example.com, staff@example.com', smtpHost: 'smtp.gmail.com', smtpPort: 587, smtpSecure: 'tls', smtpUser: 'shop@gmail.com', smtpPasswordSet: true, sheetEnabled: true, sheetUrl, sheetSecretSet: true, emailLast: '', sheetLast: '' })
+      assert.equal(JSON.stringify(saved.body).includes('sheet-secret-1') || JSON.stringify(saved.body).includes('app-password-1'), false)
+
+      const kept = await staffCall(admin, 'save_settings', { emailTo: 'owner@example.com', sheetSecret: '', smtpPassword: '' })
+      assert.deepEqual([kept.body.settings.emailTo, kept.body.settings.sheetSecretSet, kept.body.settings.smtpPasswordSet, kept.body.settings.sheetEnabled], ['owner@example.com', true, true, true], 'omitted fields and empty secrets keep their values')
+      // The rest of the suite sends mail through the notification folder, not through a real SMTP server.
+      assert.equal((await staffCall(admin, 'save_settings', { smtpHost: '' })).body.settings.smtpHost, '')
+    })
+
+    test('mail is delivered through an SMTP server with login', async () => {
+      const received = []
+      const smtp = createServer(socket => {
+        let data = false
+        let buffer = ''
+        let step = 0
+        const reply = text => socket.write(text + '\r\n')
+        reply('220 fake.local ESMTP')
+        socket.on('error', () => {})
+        socket.on('data', chunk => {
+          buffer += chunk.toString('utf8')
+          if (data) {
+            if (!buffer.endsWith('\r\n.\r\n')) return
+            received.push(buffer)
+            buffer = ''
+            data = false
+            reply('250 queued')
+            return
+          }
+          for (const line of buffer.split('\r\n').slice(0, -1)) {
+            received.push(line)
+            if (line.startsWith('EHLO')) reply('250-fake.local\r\n250 AUTH LOGIN')
+            else if (line === 'AUTH LOGIN') reply('334 VXNlcm5hbWU6')
+            else if (line.startsWith('MAIL FROM') || line.startsWith('RCPT TO')) reply('250 ok')
+            else if (line === 'DATA') { reply('354 go'); data = true }
+            else if (line === 'QUIT') socket.end('221 bye')
+            else if (step === 0) { step = 1; reply('334 UGFzc3dvcmQ6') }
+            else { step = 2; reply(Buffer.from(line, 'base64').toString() === 'app-password-1' ? '235 ok' : '535 bad credentials') }
+          }
+          buffer = data ? buffer.slice(buffer.lastIndexOf('\r\n') + 2) : ''
+        })
+      })
+      await new Promise(resolve => smtp.listen(0, '127.0.0.1', resolve))
+      try {
+        const script = `require 'public/api/_lib/bootstrap.php';
+          $settings = ['smtp_host' => '127.0.0.1', 'smtp_port' => '${smtp.address().port}', 'smtp_secure' => 'none', 'smtp_user' => 'shop@gmail.com', 'smtp_password' => $argv[1]];
+          try { smtp_send($settings, 'shop@gmail.com', ['a@example.com', 'b@example.com'], '제목 테스트', "본문\\n.점으로 시작하는 줄", 'applicant@example.com'); echo 'sent'; } catch (RuntimeException $e) { echo $e->getMessage(); }`
+        const { stdout: sentOutput } = await runPhp(script, 'app-password-1')
+        assert.equal(sentOutput, 'sent')
+        const log = received.join('\n')
+        assert.ok(log.includes('MAIL FROM:<shop@gmail.com>') && log.includes('RCPT TO:<a@example.com>') && log.includes('RCPT TO:<b@example.com>'))
+        const message = received.find(item => item.includes('Subject:'))
+        assert.match(message, /Subject: =\?UTF-8\?B\?/)
+        assert.match(message, /\r\nReply-To: applicant@example\.com\r\n/)
+        assert.equal(Buffer.from(message.split('\r\n\r\n')[1].replace(/\r\n/g, '').replace(/\.$/, ''), 'base64').toString(), '본문\n.점으로 시작하는 줄')
+
+        received.length = 0
+        assert.match((await runPhp(script, 'wrong-password')).stdout, /^SMTP 오류: 535/)
+      } finally {
+        smtp.close()
+      }
+    })
+
+    test('a test message goes to every channel that is switched on and the result is remembered', async () => {
+      const tested = await staffCall(admin, 'test_notify')
+      assert.equal(tested.status, 200, JSON.stringify(tested.body))
+      assert.match(tested.body.settings.emailLast, /성공 \(실제 발송 없이 notify 폴더에 파일로 저장\)$/)
+      assert.match(tested.body.settings.sheetLast, /성공 \(실제 발송 없이 notify 폴더에 파일로 저장\)$/)
+      const [mail] = files('mail')
+      assert.match(read(mail), /^To: owner@example.com\nFrom: shop@gmail.com\nReply-To: owner@example.com\nSubject: \[테스트\]/, 'the test mail goes to the receiving address; the sender is the SMTP account')
+      assert.match(read(files('sheet')[0]), /\[테스트\]/)
+    })
+
+    test('a new quote request is sent by mail and added to the sheet', async () => {
+      const mailsBefore = files('mail').length
+      const sheetsBefore = files('sheet').length
+      const created = await quote(client(), { date: '2027-01-16', startTime: '15:00', name: '알림손님', inquiry: '=HYPERLINK("http://evil.example")', studentAdults: true })
+      assert.equal(created.status, 200, JSON.stringify(created.body))
+
+      const mails = await waitForFiles('mail', mailsBefore + 1)
+      const sheets = await waitForFiles('sheet', sheetsBefore + 1)
+      assert.equal(mails.length, mailsBefore + 1)
+      assert.equal(sheets.length, sheetsBefore + 1)
+      const mail = read(mails.at(-1))
+      assert.match(mail, /Subject: \[K-SKI\] 견적 신청 · 01-16 15:00 · 알림손님 2명/)
+      assert.match(mail, /^To: owner@example\.com\nFrom: shop@gmail\.com\nReply-To: applicant@example\.com\nSubject:/, 'replies go to the applicant')
+      for (const expected of ['수강일자: 2027-01-16 (토) · 주말', '강습시간: 15:00 ~ 17:00 (2시간)', '강습생: 유아/초등생, 중/고등/성인', '종목: 스키강습', '경험: 유(초급과정)', '리프트권: 3시간권', '헬멧: 2개', '예상 강습비: 220,000원 (주말·공휴일 +20,000원 포함)', '연락처: 010-1234-5678', '이메일: applicant@example.com']) {
+        assert.ok(mail.includes(expected), expected)
+      }
+
+      const sheet = JSON.parse(read(sheets.at(-1)))
+      assert.equal(sheet.token, 'sheet-secret-1')
+      assert.equal(sheet.headers.length, sheet.values.length)
+      assert.equal(sheet.values[sheet.headers.indexOf('이름')], '알림손님')
+      assert.equal(sheet.values[sheet.headers.indexOf('추가 문의사항')], `'=HYPERLINK("http://evil.example")`, 'text that looks like a formula is stored as text')
+      assert.equal((await admin.call('admin.php')).body.settings.sheetLast.includes(' 성공'), true)
+    })
+
+    test('switching a channel off stops its notifications', async () => {
+      await staffCall(admin, 'save_settings', { sheetEnabled: false })
+      const mailsBefore = files('mail').length
+      const sheetsBefore = files('sheet').length
+      assert.equal((await quote(client(), { date: '2027-01-19', name: '끄기확인' })).status, 200)
+      assert.equal((await waitForFiles('mail', mailsBefore + 1)).length, mailsBefore + 1)
+      assert.equal(files('sheet').length, sheetsBefore)
     })
 
     test('cancelled reservations cannot be handed over and un-assigning hides them from the instructor', async () => {
@@ -345,5 +494,18 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       }
       assert.equal((await staffCall(attacker, 'login', { username: 'owner', password: 'owner-pass-2' })).status, 429)
     })
+  })
+
+  test('one address can only send so many quote requests per hour, without locking staff logins', async () => {
+    let limited = 0
+    for (let i = 0; i < 25 && limited === 0; i++) {
+      const result = await quote(client(), { date: '2027-03-02', name: `반복${i}` })
+      if (result.status === 429) limited = i
+      else assert.equal(result.status, 200)
+    }
+    assert.ok(limited > 0, 'a 429 response is returned once the hourly limit is reached')
+    assert.equal((await quote(client(), { startTime: '10:00' })).status, 422, 'invalid requests are still rejected with a validation error')
+    const staff = await client().call('admin.php', { action: 'login', username: 'coach.kim', password: 'new-teacher-pass' })
+    assert.equal(staff.status, 200, 'quote requests do not count toward the staff login lockout')
   })
 })

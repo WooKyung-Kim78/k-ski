@@ -1,23 +1,47 @@
-// Season, capacity, options and prices must match public/api/_lib/rules.php (checked by tests/api.test.mjs).
+// Season, options, prices and holidays must match public/api/_lib/rules.php (checked by tests/api.test.mjs).
 export const SEASON_START = '2026-12-01'
 export const SEASON_END = '2027-03-31'
 export const studentCounts = [1, 2, 3] as const
 export const lessonHours = [2, 3, 4] as const
-export const startTimes = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '18:30'] as const
-export const LONG_LESSON_HOURS = 3
-export const LONG_LESSON_EARLIEST_START = '13:00'
-export const liftHourOptions = [2, 3, 4] as const
+export const startTimes = ['09:00', '11:00', '13:00', '15:00', '18:30'] as const
+export const NIGHT_START = '18:30'
+// Which start times each lesson length may use (the daytime slope closes at 17:00).
+export const allowedStarts: Record<LessonHours, readonly StartTime[]> = {
+  2: ['09:00', '11:00', '13:00', '15:00', '18:30'],
+  3: ['13:00', '18:30'],
+  4: ['09:00', '11:00', '13:00', '15:00'],
+}
+// 0 means no lift ticket is needed.
+export const liftHourOptions = [0, 2, 3, 4] as const
 export const equipmentCounts = [0, 1, 2, 3] as const
 export const clothingCounts = [0, 1, 2, 3] as const
+export const helmetCounts = [0, 1, 2, 3] as const
+export const disciplines = { ski: '스키강습', board: '보드강습' } as const
+export const experiences = { beginner: '무(입문과정)', basic: '유(초급과정)', advanced: '유(중상급)' } as const
+export const INQUIRY_MAX = 1000
 export const reservationStatuses = ['received', 'confirmed', 'completed', 'cancelled'] as const
+export const WEEKEND_SURCHARGE = 10000
+export const holidays: Record<string, string> = {
+  '2026-12-25': '성탄절',
+  '2027-01-01': '신정',
+  '2027-02-06': '설날 연휴',
+  '2027-02-07': '설날',
+  '2027-02-08': '설날 연휴',
+  '2027-02-09': '대체공휴일',
+  '2027-03-01': '삼일절',
+}
 
 export type StudentCount = typeof studentCounts[number]
 export type LessonHours = typeof lessonHours[number]
 export type StartTime = typeof startTimes[number]
 export type LiftHours = typeof liftHourOptions[number]
 export type ItemCount = typeof equipmentCounts[number]
+export type Discipline = keyof typeof disciplines
+export type Experience = keyof typeof experiences
 export type ReservationStatus = typeof reservationStatuses[number]
+export type DayKind = 'weekday' | 'weekend' | 'holiday'
 
+// Weekday prices; weekends and public holidays add WEEKEND_SURCHARGE per student.
 export const lessonPrices: Record<StudentCount, Record<LessonHours, number>> = {
   1: { 2: 160000, 3: 240000, 4: 300000 },
   2: { 2: 200000, 3: 280000, 4: 360000 },
@@ -27,12 +51,20 @@ export const statusLabels: Record<ReservationStatus, string> = { received: '접�
 
 export interface LessonFields {
   date: string
-  startTime: StartTime
+  // Requests saved before the timetable changed may carry a start time that is no longer offered.
+  startTime: string
   hours: LessonHours
   students: StudentCount
+  studentKids: boolean
+  studentAdults: boolean
+  // Empty for requests saved before these questions existed.
+  discipline: Discipline | ''
+  experience: Experience | ''
   liftHours: LiftHours
   equipment: ItemCount
   clothing: ItemCount
+  helmet: ItemCount
+  inquiry: string
   name: string
   phone: string
 }
@@ -42,8 +74,7 @@ export interface Reservation extends LessonFields {
   lessonPrice: number
   status: ReservationStatus
 }
-export type ReservationRequest = LessonFields & { email?: string; password?: string }
-export interface MyReservations { email: string | null; reservations: Reservation[] }
+export type QuoteRequest = Omit<LessonFields, 'discipline' | 'experience'> & { discipline: Discipline; experience: Experience; email: string; privacyAgreed: true }
 
 export function money(value: number) {
   return new Intl.NumberFormat('ko-KR').format(value)
@@ -65,15 +96,30 @@ export function formatPhone(phone: string) {
   return phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3')
 }
 
-export function lessonPrice(students: StudentCount, hours: LessonHours) {
-  return lessonPrices[students][hours]
+export function dayKind(date: string): DayKind {
+  if (date in holidays) return 'holiday'
+  const weekday = new Date(`${date}T12:00:00`).getDay()
+  return weekday === 0 || weekday === 6 ? 'weekend' : 'weekday'
 }
 
-export function isStartAllowed(start: StartTime, hours: LessonHours) {
-  return hours < LONG_LESSON_HOURS || start >= LONG_LESSON_EARLIEST_START
+export function dayKindLabel(date: string) {
+  const kind = dayKind(date)
+  return kind === 'holiday' ? `공휴일(${holidays[date]})` : kind === 'weekend' ? '주말' : '주중'
 }
 
-export function endTime(start: StartTime, hours: LessonHours) {
+export function surcharge(date: string, students: StudentCount) {
+  return dayKind(date) === 'weekday' ? 0 : WEEKEND_SURCHARGE * students
+}
+
+export function lessonPrice(date: string, students: StudentCount, hours: LessonHours) {
+  return lessonPrices[students][hours] + surcharge(date, students)
+}
+
+export function isStartAllowed(start: string, hours: LessonHours) {
+  return allowedStarts[hours].some(time => time === start)
+}
+
+export function endTime(start: string, hours: number) {
   const [hour, minute] = start.split(':').map(Number)
   const total = hour * 60 + minute + hours * 60
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
@@ -81,7 +127,6 @@ export function endTime(start: StartTime, hours: LessonHours) {
 
 export const isStudentCount = (value: unknown): value is StudentCount => studentCounts.some(count => count === value)
 export const isLessonHours = (value: unknown): value is LessonHours => lessonHours.some(hours => hours === value)
-export const isStartTime = (value: unknown): value is StartTime => startTimes.some(time => time === value)
 export const isLiftHours = (value: unknown): value is LiftHours => liftHourOptions.some(hours => hours === value)
 export const isItemCount = (value: unknown): value is ItemCount => equipmentCounts.some(count => count === value)
 export const isStatus = (value: unknown): value is ReservationStatus => reservationStatuses.some(status => status === value)
@@ -94,9 +139,13 @@ export function isDateInSeason(value: unknown): value is string {
 export function isLessonFields(value: unknown): value is LessonFields {
   if (typeof value !== 'object' || value === null) return false
   const item = value as Record<string, unknown>
-  return isDateInSeason(item.date) && isStartTime(item.startTime) && isLessonHours(item.hours) && isStudentCount(item.students)
-    && isLiftHours(item.liftHours) && isItemCount(item.equipment) && isItemCount(item.clothing)
-    && typeof item.name === 'string' && typeof item.phone === 'string'
+  return isDateInSeason(item.date) && typeof item.startTime === 'string' && /^\d{2}:\d{2}$/.test(item.startTime)
+    && isLessonHours(item.hours) && isStudentCount(item.students)
+    && typeof item.studentKids === 'boolean' && typeof item.studentAdults === 'boolean'
+    && typeof item.discipline === 'string' && (item.discipline === '' || item.discipline in disciplines)
+    && typeof item.experience === 'string' && (item.experience === '' || item.experience in experiences)
+    && isLiftHours(item.liftHours) && isItemCount(item.equipment) && isItemCount(item.clothing) && isItemCount(item.helmet)
+    && typeof item.inquiry === 'string' && typeof item.name === 'string' && typeof item.phone === 'string'
 }
 
 export function isReservation(value: unknown): value is Reservation {
@@ -136,29 +185,8 @@ export async function request(path: string, body?: Record<string, unknown>): Pro
   return record
 }
 
-function toMyReservations(data: Record<string, unknown>): MyReservations {
-  if ((data.email !== null && typeof data.email !== 'string') || !Array.isArray(data.reservations) || !data.reservations.every(isReservation)) throw invalidResponse()
-  return { email: data.email, reservations: data.reservations }
-}
-
-export async function fetchMyReservations() {
-  return toMyReservations(await request('reservations.php'))
-}
-
-export async function createReservation(input: ReservationRequest): Promise<{ email: string; reservation: Reservation }> {
-  const { email, reservation } = await request('reservations.php', { action: 'create', ...input })
-  if (typeof email !== 'string' || !isReservation(reservation)) throw invalidResponse()
-  return { email, reservation }
-}
-
-export async function cancelReservation(id: string) {
-  return toMyReservations(await request('reservations.php', { action: 'cancel', id }))
-}
-
-export async function login(email: string, password: string) {
-  return toMyReservations(await request('auth.php', { action: 'login', email, password }))
-}
-
-export async function logout() {
-  await request('auth.php', { action: 'logout' })
+export async function submitQuote(input: QuoteRequest): Promise<Reservation> {
+  const { reservation } = await request('reservations.php', { action: 'create', ...input })
+  if (!isReservation(reservation)) throw invalidResponse()
+  return reservation
 }

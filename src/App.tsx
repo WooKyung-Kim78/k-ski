@@ -6,7 +6,7 @@ import { contact, durations, flowSteps, intro, location, naverPlaceHref, priceCa
 const navItems = [
   { href: '#home', label: '홈' },
   { href: '#prices', label: '강습·요금' },
-  { href: '#booking', label: '실시간 예약' },
+  { href: '#booking', label: '견적 신청' },
   { href: '#location', label: '오시는 길' },
   { href: '#contact', label: '문의' },
 ]
@@ -116,7 +116,7 @@ function App() {
         <div className="wrap">
           <div className="price-top">
             <h2>강습·요금</h2>
-            <p>팀 가격 · 패찰·보험 포함 · 리프트권·장비·의류 별도 · 주중 기준</p>
+            <p>팀 가격 · 패찰·보험 포함 · 리프트권·장비·의류 별도 · 주중 기준 (주말·공휴일은 1인당 10,000원 추가)</p>
           </div>
           <div className="pcards">{priceCards.map((card, index) => <article key={card.ratio} className={`pcard c${index + 1}`}>
             <h3><span className="ratio">{card.ratio}</span><span className="who">{card.who}</span></h3>
@@ -128,7 +128,7 @@ function App() {
               <ol>{timetable.map(slot => <li key={slot.label} className={slot.night ? 'night' : undefined}>
                 <b>{slot.label}</b><time>{slot.start}</time><i>–</i>{slot.night ? <><span>이후</span><em>야간</em></> : <time>{slot.end}</time>}
               </li>)}</ol>
-              <p>3시간은 13시 이후만 가능합니다.</p>
+              <p>3시간은 13:00·18:30 시작, 4시간은 09:00~15:00 시작(야간 불가)만 가능합니다. 주간 슬로프는 17시에 마감합니다.</p>
             </div>
             <ul className="notes">{priceNotes.map(note => <li key={note}>{note}</li>)}</ul>
           </div>
@@ -137,7 +137,7 @@ function App() {
 
       <section className="section" id="booking">
         <div className="wrap">
-          <h2>실시간 예약</h2>
+          <h2>실시간 견적 신청</h2>
           <BookingSection />
           <div className="book-grid">
             <div className="contact-card">

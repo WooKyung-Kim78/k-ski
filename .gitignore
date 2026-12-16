@@ -5,3 +5,4 @@ dist/
 *.local
 public/api/_lib/config.php
 db/*.sqlite
+db/notify-out/

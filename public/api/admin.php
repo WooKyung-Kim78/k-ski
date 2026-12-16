@@ -12,19 +12,21 @@ const ADMIN_NOTE_MAX = 2000;
 function admin_state(PDO $pdo, ?array $staff): array
 {
     if ($staff === null) {
-        return ['staff' => null, 'setupNeeded' => !staff_exists($pdo) && admin_setup_key() !== '', 'reservations' => [], 'staffList' => []];
+        return ['staff' => null, 'setupNeeded' => !staff_exists($pdo) && admin_setup_key() !== '', 'reservations' => [], 'staffList' => [], 'settings' => null];
     }
     $order = ' ORDER BY r.lesson_date, r.start_time, r.created_at';
+    $settings = null;
     if ($staff['role'] === 'admin') {
         $reservations = array_map('admin_view', $pdo->query(RESERVATION_SELECT . $order)->fetchAll());
         $staffList = array_map('staff_view', $pdo->query('SELECT * FROM staff ORDER BY role, id')->fetchAll());
+        $settings = settings_view(load_settings($pdo));
     } else {
         $query = $pdo->prepare(RESERVATION_SELECT . ' WHERE r.staff_id = ?' . $order);
         $query->execute([$staff['id']]);
         $reservations = array_map('instructor_view', $query->fetchAll());
         $staffList = [];
     }
-    return ['staff' => staff_view($staff), 'setupNeeded' => false, 'reservations' => $reservations, 'staffList' => $staffList];
+    return ['staff' => staff_view($staff), 'setupNeeded' => false, 'reservations' => $reservations, 'staffList' => $staffList, 'settings' => $settings];
 }
 
 function insert_staff(PDO $pdo, string $username, string $displayName, string $password, string $role): int
@@ -109,7 +111,7 @@ handle([
         if ($current === null) {
             throw new ApiError(404, '예약을 찾지 못했습니다.');
         }
-        $lesson = validate_reservation($body);
+        $lesson = validate_reservation($body, $current);
         $status = $body['status'] ?? null;
         if (!in_array($status, RESERVATION_STATUSES, true)) {
             throw new ApiError(422, '예약 상태를 선택해 주세요.');
@@ -120,7 +122,13 @@ handle([
         }
         $details = validate_staff_details($body, $current, $lesson['lessonPrice']);
         $cancelledAt = $status === 'cancelled' ? ($current['cancelled_at'] ?? now()) : null;
-        $columns = ['lesson_date' => $lesson['date'], 'start_time' => $lesson['startTime'], 'hours' => $lesson['hours'], 'students' => $lesson['students'], 'lift_hours' => $lesson['liftHours'], 'equipment' => $lesson['equipment'], 'clothing' => $lesson['clothing'], 'name' => $lesson['name'], 'phone' => $lesson['phone'], 'lesson_price' => $lesson['lessonPrice'], 'status' => $status, 'admin_note' => $note === '' ? null : $note, 'cancelled_at' => $cancelledAt, 'updated_at' => now()] + $details;
+        $columns = [
+            'lesson_date' => $lesson['date'], 'start_time' => $lesson['startTime'], 'hours' => $lesson['hours'], 'students' => $lesson['students'],
+            'student_kids' => (int) $lesson['studentKids'], 'student_adults' => (int) $lesson['studentAdults'], 'discipline' => $lesson['discipline'], 'experience' => $lesson['experience'],
+            'lift_hours' => $lesson['liftHours'], 'equipment' => $lesson['equipment'], 'clothing' => $lesson['clothing'], 'helmet' => $lesson['helmet'],
+            'inquiry' => $lesson['inquiry'] === '' ? null : $lesson['inquiry'], 'name' => $lesson['name'], 'phone' => $lesson['phone'], 'email' => $lesson['email'] === '' ? null : $lesson['email'], 'lesson_price' => $lesson['lessonPrice'],
+            'status' => $status, 'admin_note' => $note === '' ? null : $note, 'cancelled_at' => $cancelledAt, 'updated_at' => now(),
+        ] + $details;
         $assignments = implode(', ', array_map(fn (string $column): string => "$column = ?", array_keys($columns)));
         $pdo->prepare("UPDATE reservations SET $assignments WHERE id = ?")->execute([...array_values($columns), $id]);
         return admin_state($pdo, $admin);
@@ -149,6 +157,25 @@ handle([
             throw new ApiError(422, '전달할 강사를 선택해 주세요.');
         }
         $pdo->prepare('UPDATE reservations SET staff_id = ?, delivered_at = ?, updated_at = ? WHERE id = ?')->execute([$staffId, now(), now(), $id]);
+        return admin_state($pdo, $admin);
+    },
+
+    'POST:save_settings' => function (array $body): array {
+        $pdo = db();
+        $admin = require_admin($pdo);
+        store_settings($pdo, validate_notify_settings($body, load_settings($pdo)));
+        return admin_state($pdo, $admin);
+    },
+
+    // Sends a sample request through the channels that are switched on; the outcome is shown as "last result".
+    'POST:test_notify' => function (): array {
+        $pdo = db();
+        $admin = require_admin($pdo);
+        $settings = load_settings($pdo);
+        if ($settings['email_enabled'] !== '1' && $settings['sheet_enabled'] !== '1') {
+            throw new ApiError(422, '켜져 있는 알림이 없습니다. 먼저 설정을 저장해 주세요.');
+        }
+        dispatch_notifications($pdo, sample_quote_row(), true);
         return admin_state($pdo, $admin);
     },
 

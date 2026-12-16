@@ -16,20 +16,35 @@ if (getenv('KSKI_DB_DSN') === false && !$usesConfigFile) {
     if (getenv('KSKI_ADMIN_SETUP_KEY') === false) {
         putenv('KSKI_ADMIN_SETUP_KEY=dev-setup-key');
     }
+    // 로컬에서는 SMTP 서버를 입력하지 않았다면 메일을 실제로 보내지 않고 db/notify-out/ 폴더에 파일로 저장합니다.
+    // 관리자 화면에서 SMTP 서버를 입력하면 로컬에서도 실제로 발송합니다.
+    if (getenv('KSKI_NOTIFY_DIR') === false && getenv('KSKI_NOTIFY_DIR_DEV') === false) {
+        putenv('KSKI_NOTIFY_DIR_DEV=' . __DIR__ . '/notify-out');
+    }
 }
 
 $dsn = (string) getenv('KSKI_DB_DSN');
 if (str_starts_with($dsn, 'sqlite:')) {
     $pdo = new PDO($dsn);
-    if ($pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'reservations'")->fetchColumn() === false) {
-        $pdo->exec((string) file_get_contents(__DIR__ . '/schema.sqlite.sql'));
-    }
-    // 이미 만들어진 로컬 DB에 새 컬럼을 추가합니다(db/migrations의 SQLite 버전).
+    $schema = (string) file_get_contents(__DIR__ . '/schema.sqlite.sql');
     $columns = array_column($pdo->query('PRAGMA table_info(reservations)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-    foreach (['progress' => 'TEXT NULL', 'age' => 'TEXT NULL', 'needed_equipment' => 'TEXT NULL', 'lift_amount' => 'INTEGER NOT NULL DEFAULT 0', 'equipment_amount' => 'INTEGER NOT NULL DEFAULT 0', 'clothing_amount' => 'INTEGER NOT NULL DEFAULT 0', 'discount_amount' => 'INTEGER NOT NULL DEFAULT 0', 'instructor_fee' => 'INTEGER NULL', 'deposit' => 'INTEGER NOT NULL DEFAULT 0', 'balance' => 'INTEGER NOT NULL DEFAULT 0'] as $column => $type) {
-        if (!in_array($column, $columns, true)) {
-            $pdo->exec("ALTER TABLE reservations ADD COLUMN $column $type");
-        }
+    // 견적 신청 이전 버전(고객 계정 사용)의 로컬 DB는 새 구조로 옮겨 담습니다(db/migrations의 SQLite 버전).
+    if (in_array('customer_id', $columns, true)) {
+        $pdo->exec('DROP TABLE IF EXISTS reservations_old');
+        $pdo->exec('ALTER TABLE reservations RENAME TO reservations_old');
+        $pdo->exec('DROP INDEX IF EXISTS idx_reservations_date');
+        $pdo->exec('DROP INDEX IF EXISTS idx_reservations_customer');
+        $pdo->exec('DROP INDEX IF EXISTS idx_reservations_staff');
+        $pdo->exec($schema);
+        $shared = array_intersect($columns, array_column($pdo->query('PRAGMA table_info(reservations)')->fetchAll(PDO::FETCH_ASSOC), 'name'));
+        $list = implode(', ', $shared);
+        $pdo->exec("INSERT INTO reservations ($list) SELECT $list FROM reservations_old");
+        $pdo->exec('DROP TABLE reservations_old');
+    }
+    $pdo->exec($schema);
+    // 견적 신청 버전 중간에 만들어진 로컬 DB에 이메일 칸을 추가합니다.
+    if (!in_array('email', array_column($pdo->query('PRAGMA table_info(reservations)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+        $pdo->exec('ALTER TABLE reservations ADD COLUMN email TEXT NULL');
     }
 }
 

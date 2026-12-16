@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { FormEvent, ReactNode } from 'react'
 import { Form, InputGroup } from 'react-bootstrap'
 import 'bootstrap/dist/css/bootstrap.min.css'
-import { ApiError, clothingCounts, endTime, equipmentCounts, formatDate, formatPhone, lessonHours, lessonPrice, liftHourOptions, localDate, money, reservationStatuses, SEASON_END, SEASON_START, startTimes, statusLabels, studentCounts } from '../booking'
-import type { ItemCount, LessonHours, LiftHours, ReservationStatus, StartTime, StudentCount } from '../booking'
-import { assignReservation, changePassword, createInstructor, fetchAdminState, setupAdmin, staffLogin, staffLogout, updateInstructor, updateReservation } from './adminApi'
-import type { AdminState, ReservationEdit, StaffAccount, StaffReservation } from './adminApi'
+import { ApiError, clothingCounts, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, formatDate, formatPhone, helmetCounts, INQUIRY_MAX, lessonHours, lessonPrice, liftHourOptions, localDate, money, reservationStatuses, SEASON_END, SEASON_START, startTimes, statusLabels, studentCounts } from '../booking'
+import type { Discipline, Experience, ItemCount, LessonHours, LiftHours, ReservationStatus, StudentCount } from '../booking'
+import { assignReservation, changePassword, createInstructor, fetchAdminState, saveNotifySettings, sendTestNotification, setupAdmin, staffLogin, staffLogout, updateInstructor, updateReservation } from './adminApi'
+import type { AdminState, NotifySettings, ReservationEdit, SmtpSecure, StaffAccount, StaffReservation } from './adminApi'
 import './admin.css'
 
 type Run = (task: () => Promise<AdminState>) => Promise<boolean>
@@ -109,7 +109,8 @@ function PasswordForm({ run }: { run: Run }) {
   </form>
 }
 
-const summary = (item: StaffReservation) => `${item.students}명 · ${item.hours}시간 · 리프트 ${item.liftHours}시간권 · 장비 ${item.equipment} · 의류 ${item.clothing}`
+const students = (item: StaffReservation) => [item.studentKids && '유아/초등생', item.studentAdults && '중/고등/성인'].filter(Boolean).join('·') || '-'
+const summary = (item: StaffReservation) => `${item.students}명(${students(item)}) · ${item.hours}시간 · ${item.discipline ? disciplines[item.discipline] : '종목 -'} · ${item.experience ? experiences[item.experience] : '경험 -'} · 리프트 ${item.liftHours === 0 ? '필요 없음' : `${item.liftHours}시간권`} · 장비 ${item.equipment} · 의류 ${item.clothing} · 헬멧 ${item.helmet}`
 
 function Select<T extends number | string>({ value, options, onChange, label, text }: { value: T; options: readonly T[]; onChange: (value: T) => void; label: string; text?: (value: T) => string }) {
   return <Field label={label}>
@@ -156,7 +157,7 @@ function InstructorPicker({ instructors, all, item, date, startTime, hours, valu
   all: StaffReservation[]
   item: StaffReservation
   date: string
-  startTime: StartTime
+  startTime: string
   hours: LessonHours
   value: number | ''
   onChange: (value: number | '') => void
@@ -192,14 +193,21 @@ function InstructorPicker({ instructors, all, item, date, startTime, hours, valu
 
 function Editor({ item, instructors, all, run, onClose }: { item: StaffReservation; instructors: StaffAccount[]; all: StaffReservation[]; run: Run; onClose?: () => void }) {
   const [date, setDate] = useState(item.date)
-  const [startTime, setStartTime] = useState<StartTime>(item.startTime)
+  const [startTime, setStartTime] = useState(item.startTime)
   const [hours, setHours] = useState<LessonHours>(item.hours)
   const [students, setStudents] = useState<StudentCount>(item.students)
+  const [kids, setKids] = useState(item.studentKids)
+  const [adults, setAdults] = useState(item.studentAdults)
+  const [discipline, setDiscipline] = useState<Discipline | ''>(item.discipline)
+  const [experience, setExperience] = useState<Experience | ''>(item.experience)
   const [liftHours, setLiftHours] = useState<LiftHours>(item.liftHours)
   const [equipment, setEquipment] = useState<ItemCount>(item.equipment)
   const [clothing, setClothing] = useState<ItemCount>(item.clothing)
+  const [helmet, setHelmet] = useState<ItemCount>(item.helmet)
+  const [inquiry, setInquiry] = useState(item.inquiry)
   const [name, setName] = useState(item.name)
   const [phone, setPhone] = useState(item.phone)
+  const [email, setEmail] = useState(item.email ?? '')
   const [note, setNote] = useState(item.adminNote)
   const [staffId, setStaffId] = useState<number | ''>(item.staffId ?? '')
   const [progress, setProgress] = useState(item.progress ?? '')
@@ -213,7 +221,9 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
   const [deposit, setDeposit] = useState(String(item.deposit ?? 0))
   const [balance, setBalance] = useState(String(item.balance ?? 0))
 
-  const lessonFee = lessonPrice(students, hours)
+  // Mirrors the server: a price that was already quoted stays as it is until the date, headcount or length changes.
+  const priceUnchanged = item.lessonPrice !== undefined && date === item.date && students === item.students && hours === item.hours
+  const lessonFee = priceUnchanged ? item.lessonPrice ?? 0 : /^\d{4}-\d{2}-\d{2}$/.test(date) ? lessonPrice(date, students, hours) : 0
   const total = lessonFee + amountOf(lift) + amountOf(equipmentFee) + amountOf(clothingFee) - amountOf(discount)
   const paid = amountOf(deposit) + amountOf(balance)
 
@@ -221,7 +231,8 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
     event.preventDefault()
     if (total < 0) return
     if (await run(() => updateReservation({
-      id: item.id, date, startTime, hours, students, liftHours, equipment, clothing, name: name.trim(), phone, status: item.status, adminNote: note,
+      id: item.id, date, startTime, hours, students, studentKids: kids, studentAdults: adults, discipline, experience, liftHours, equipment, clothing, helmet, inquiry,
+      name: name.trim(), phone, email: email.trim(), status: item.status, adminNote: note,
       progress, age, neededEquipment,
       liftAmount: amountOf(lift), equipmentAmount: amountOf(equipmentFee), clothingAmount: amountOf(clothingFee), discountAmount: amountOf(discount),
       instructorFee: instructorFee.trim() === '' ? null : amountOf(instructorFee), deposit: amountOf(deposit), balance: amountOf(balance),
@@ -230,16 +241,29 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
 
   return <form className="ad-editor" onSubmit={save}>
     <div className="ad-grid ad-a-lesson">
-      <Field label="수강 일자"><Form.Control size="sm" type="date" value={date} min={SEASON_START} max={SEASON_END} onChange={event => setDate(event.target.value)} required /></Field>
-      <Select label="시작 시간" value={startTime} options={startTimes} onChange={setStartTime} />
+      <Field label="수강 일자" hint={/^\d{4}-\d{2}-\d{2}$/.test(date) ? dayKindLabel(date) : undefined}><Form.Control size="sm" type="date" value={date} min={SEASON_START} max={SEASON_END} onChange={event => setDate(event.target.value)} required /></Field>
+      <Select label="시작 시간" value={startTime} options={startTimes.some(time => time === startTime) ? startTimes : [startTime, ...startTimes]} onChange={setStartTime} />
       <Select label="강습 시간" value={hours} options={lessonHours} onChange={setHours} text={value => `${value}시간`} />
-      <Select label="수강생" value={students} options={studentCounts} onChange={setStudents} text={value => `${value}명`} />
-      <Select label="리프트권" value={liftHours} options={liftHourOptions} onChange={setLiftHours} text={value => `${value}시간권`} />
+      <Select label="수강 인원" value={students} options={studentCounts} onChange={setStudents} text={value => `${value}명`} />
+      <Select label="종목" value={discipline} options={['', ...Object.keys(disciplines)] as Array<Discipline | ''>} onChange={setDiscipline} text={value => value === '' ? '미선택' : disciplines[value]} />
+      <Select label="경험" value={experience} options={['', ...Object.keys(experiences)] as Array<Experience | ''>} onChange={setExperience} text={value => value === '' ? '미선택' : experiences[value]} />
+      <Field label="강습생">
+        <div className="ad-checks">
+          <Form.Check id={`kids-${item.id}`} type="checkbox" label="유아/초등생" checked={kids} onChange={event => setKids(event.target.checked)} />
+          <Form.Check id={`adults-${item.id}`} type="checkbox" label="중/고등/성인" checked={adults} onChange={event => setAdults(event.target.checked)} />
+        </div>
+      </Field>
+      <Select label="리프트권" value={liftHours} options={liftHourOptions} onChange={setLiftHours} text={value => value === 0 ? '필요 없음' : `${value}시간권`} />
       <Select label="장비" value={equipment} options={equipmentCounts} onChange={setEquipment} />
       <Select label="의류" value={clothing} options={clothingCounts} onChange={setClothing} />
+      <Select label="헬멧" value={helmet} options={helmetCounts} onChange={setHelmet} />
       <Field label="이름"><Form.Control size="sm" value={name} onChange={event => setName(event.target.value)} maxLength={30} required /></Field>
       <Field label="전화번호"><Form.Control size="sm" value={phone} onChange={event => setPhone(event.target.value)} inputMode="tel" required /></Field>
+      <Field label="이메일"><Form.Control size="sm" type="email" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} /></Field>
     </div>
+    <Field className="ad-a-inquiry" label="추가 문의사항" hint="고객이 적은 내용">
+      <Form.Control size="sm" as="textarea" value={inquiry} onChange={event => setInquiry(event.target.value)} rows={2} maxLength={INQUIRY_MAX} />
+    </Field>
     <fieldset className="ad-box ad-a-info">
       <legend>수업 정보 <small>강사에게도 보입니다</small></legend>
       <div className="ad-grid">
@@ -298,6 +322,7 @@ function ReservationInfo({ item, isAdmin }: { item: StaffReservation; isAdmin: b
   return <>
     <p className="ad-who">{item.name} · <a href={`tel:${item.phone}`}>{formatPhone(item.phone)}</a>{item.email && <> · <a href={`mailto:${item.email}`}>{item.email}</a></>}</p>
     <p className="ad-what">{summary(item)}{item.lessonPrice !== undefined && <> · 강습비 {money(item.lessonPrice)}원</>}</p>
+    {item.inquiry && <p className="ad-note"><b>고객 문의</b>{item.inquiry}</p>}
     {(item.progress || item.age || item.neededEquipment) && <p className="ad-what">진도 {item.progress || '-'} · 나이 {item.age || '-'} · 필요장비 {item.neededEquipment || '-'}</p>}
     {isAdmin && item.totalAmount !== undefined && <p className="ad-what">총 금액 <b>{money(item.totalAmount)}원</b> · 총 결제액 <b>{money(item.paidTotal ?? 0)}원</b>{item.totalAmount !== item.paidTotal && <> · 미결제 {money(item.totalAmount - (item.paidTotal ?? 0))}원</>}</p>}
     {isAdmin
@@ -320,6 +345,7 @@ function ReservationItem({ item, ctx }: { item: StaffReservation; ctx: ListConte
       {isAdmin && <span className="ad-row-what">{item.staffName ? `담당 ${item.staffName}` : '강사 미전달'}</span>}
       {(item.progress || item.age || item.neededEquipment) && <span className="ad-row-what"><b>수업</b> 진도 {item.progress || '-'} · 나이 {item.age || '-'} · 필요장비 {item.neededEquipment || '-'}</span>}
       {item.adminNote && <span className="ad-row-note"><b>추가</b> {item.adminNote}</span>}
+      {item.inquiry && <span className="ad-row-note"><b>문의</b> {item.inquiry}</span>}
       {isAdmin && item.totalAmount !== undefined && <span className="ad-row-money"><span>총 금액 <b>{money(item.totalAmount)}</b></span><span>예약금 <b>{money(item.deposit ?? 0)}</b></span><span>잔금 <b>{money(item.balance ?? 0)}</b></span>{(() => { const due = item.totalAmount - (item.paidTotal ?? 0); return <span className={`ad-due${due > 0 ? ' owe' : ''}`}>{due > 0 ? '받을 금액' : due < 0 ? '초과 결제' : '완납'} {due !== 0 && <b>{money(Math.abs(due))}</b>}</span> })()}</span>}
     </button>
   }
@@ -336,8 +362,9 @@ function ReservationItem({ item, ctx }: { item: StaffReservation; ctx: ListConte
 }
 
 const editOf = (item: StaffReservation, status: ReservationStatus): ReservationEdit => ({
-  id: item.id, date: item.date, startTime: item.startTime, hours: item.hours, students: item.students, liftHours: item.liftHours,
-  equipment: item.equipment, clothing: item.clothing, name: item.name, phone: item.phone, status, adminNote: item.adminNote,
+  id: item.id, date: item.date, startTime: item.startTime, hours: item.hours, students: item.students, studentKids: item.studentKids, studentAdults: item.studentAdults,
+  discipline: item.discipline, experience: item.experience, liftHours: item.liftHours, equipment: item.equipment, clothing: item.clothing, helmet: item.helmet, inquiry: item.inquiry,
+  name: item.name, phone: item.phone, email: item.email ?? '', status, adminNote: item.adminNote,
   progress: item.progress ?? '', age: item.age ?? '', neededEquipment: item.neededEquipment ?? '',
   liftAmount: item.liftAmount ?? 0, equipmentAmount: item.equipmentAmount ?? 0, clothingAmount: item.clothingAmount ?? 0, discountAmount: item.discountAmount ?? 0,
   instructorFee: item.instructorFee ?? null, deposit: item.deposit ?? 0, balance: item.balance ?? 0,
@@ -449,7 +476,7 @@ function ReservationsPanel({ state, isAdmin, run, initialId }: { state: AdminSta
     if (status && item.status !== status) return false
     if (handler === 'none' ? item.staffId != null : handler !== '' && String(item.staffId) !== handler) return false
     const needle = query.trim().toLowerCase()
-    return !needle || [item.name, item.phone, item.email ?? '', item.adminNote].some(text => text.toLowerCase().includes(needle))
+    return !needle || [item.name, item.phone, item.email ?? '', item.adminNote, item.inquiry].some(text => text.toLowerCase().includes(needle))
   })
   const visible = upcomingOnly ? matching.filter(item => item.date >= today) : matching
   const counts = reservationStatuses.map(key => [key, state.reservations.filter(item => item.status === key).length] as const)
@@ -476,7 +503,7 @@ function ReservationsPanel({ state, isAdmin, run, initialId }: { state: AdminSta
       </div>
       <div className="ad-toolbar-right">
         {isAdmin && <Form.Select size="sm" aria-label="담당 강사" value={handler} onChange={event => setHandler(event.target.value)}><option value="">강사 전체</option><option value="none">미전달</option>{instructors.map(account => <option key={account.id} value={account.id}>{account.displayName}</option>)}</Form.Select>}
-        <Form.Control size="sm" type="search" aria-label="검색" value={query} onChange={event => setQuery(event.target.value)} placeholder={isAdmin ? '이름 · 전화 · 이메일 · 추가 내용' : '이름 · 전화 · 추가 내용'} />
+        <Form.Control size="sm" type="search" aria-label="검색" value={query} onChange={event => setQuery(event.target.value)} placeholder="이름 · 전화 · 이메일 · 문의 · 추가 내용" />
         {view === 'list' && <Form.Check className="ad-check" id="upcoming-only" type="checkbox" label="지난 날짜 숨기기" checked={upcomingOnly} onChange={event => setUpcomingOnly(event.target.checked)} />}
       </div>
     </div>
@@ -610,9 +637,127 @@ function StaffPanel({ state, run }: { state: AdminState; run: Run }) {
   </section>
 }
 
+const appsScript = `const TOKEN = '여기에 시트 비밀 키를 입력'
+
+function doPost(e) {
+  const data = JSON.parse(e.postData.contents)
+  if (data.token !== TOKEN) return reply({ ok: false, error: '비밀 키가 일치하지 않습니다' })
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0]
+  if (sheet.getLastRow() === 0) sheet.appendRow(data.headers)
+  sheet.appendRow(data.values)
+  return reply({ ok: true })
+}
+
+function reply(body) {
+  return ContentService.createTextOutput(JSON.stringify(body)).setMimeType(ContentService.MimeType.JSON)
+}`
+
+function NotifyPanel({ settings, run }: { settings: NotifySettings; run: Run }) {
+  const [emailEnabled, setEmailEnabled] = useState(settings.emailEnabled)
+  const [emailTo, setEmailTo] = useState(settings.emailTo)
+  const [smtpHost, setSmtpHost] = useState(settings.smtpHost)
+  const [smtpPort, setSmtpPort] = useState(String(settings.smtpPort))
+  const [smtpSecure, setSmtpSecure] = useState<SmtpSecure>(settings.smtpSecure)
+  const [smtpUser, setSmtpUser] = useState(settings.smtpUser)
+  const [smtpPassword, setSmtpPassword] = useState('')
+  const [sheetEnabled, setSheetEnabled] = useState(settings.sheetEnabled)
+  const [sheetUrl, setSheetUrl] = useState(settings.sheetUrl)
+  const [sheetSecret, setSheetSecret] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    setEmailEnabled(settings.emailEnabled); setEmailTo(settings.emailTo)
+    setSmtpHost(settings.smtpHost); setSmtpPort(String(settings.smtpPort)); setSmtpSecure(settings.smtpSecure); setSmtpUser(settings.smtpUser)
+    setSheetEnabled(settings.sheetEnabled); setSheetUrl(settings.sheetUrl)
+  }, [settings.emailEnabled, settings.emailTo, settings.smtpHost, settings.smtpPort, settings.smtpSecure, settings.smtpUser, settings.sheetEnabled, settings.sheetUrl])
+
+  const dirty = emailEnabled !== settings.emailEnabled || emailTo.trim() !== settings.emailTo
+    || smtpHost.trim() !== settings.smtpHost || smtpPort.trim() !== String(settings.smtpPort) || smtpSecure !== settings.smtpSecure || smtpUser.trim() !== settings.smtpUser || smtpPassword !== ''
+    || sheetEnabled !== settings.sheetEnabled || sheetUrl.trim() !== settings.sheetUrl || sheetSecret !== ''
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setMessage('')
+    setBusy(true)
+    const saved = await run(() => saveNotifySettings({ emailEnabled, emailTo, smtpHost, smtpPort: Number(smtpPort), smtpSecure, smtpUser, smtpPassword, sheetEnabled, sheetUrl, sheetSecret }))
+    setBusy(false)
+    if (saved) { setSheetSecret(''); setSmtpPassword(''); setMessage('저장했습니다.') }
+  }
+
+  async function test() {
+    setMessage('')
+    setBusy(true)
+    const sent = await run(sendTestNotification)
+    setBusy(false)
+    if (sent) setMessage('테스트를 보냈습니다. 아래 "최근 발송 결과"를 확인해 주세요.')
+  }
+
+  const last = (text: string) => text
+    ? <p className={`ad-last${text.includes('실패') ? ' fail' : ''}`}>최근 발송 결과: {text}</p>
+    : <p className="ad-last">아직 발송 기록이 없습니다.</p>
+
+  return <form className="ad-notify" onSubmit={save}>
+    <p className="ad-muted">새 견적 신청이 들어오면 아래에서 켠 방법으로 내용을 전달합니다. 전달에 실패해도 고객의 신청은 그대로 접수됩니다.</p>
+    <fieldset>
+      <legend>메일로 받기</legend>
+      <Form.Check id="email-enabled" type="switch" label="새 신청을 메일로 보내기" checked={emailEnabled} onChange={event => setEmailEnabled(event.target.checked)} />
+      <Field label="받는 메일 주소" hint="여러 개는 쉼표로 구분 · 최대 5개"><Form.Control value={emailTo} onChange={event => setEmailTo(event.target.value)} placeholder="owner@example.com, staff@example.com" maxLength={400} autoComplete="off" /></Field>
+      <p className="ad-muted">받은 메일의 "답장"은 견적을 신청한 사람의 이메일 주소로 바로 연결됩니다. 보내는 주소는 SMTP 계정(없으면 사이트 도메인의 no-reply)이며, 테스트 메일은 받는 메일 주소로 발송됩니다.</p>
+      <h3 className="ad-sub">SMTP 서버 <small>비워 두면 호스팅 기본 메일 기능(mail())으로 보냅니다</small></h3>
+      <div className="ad-grid">
+        <Field label="SMTP 서버"><Form.Control value={smtpHost} onChange={event => setSmtpHost(event.target.value)} placeholder="smtp.gmail.com" maxLength={253} autoComplete="off" /></Field>
+        <Field label="포트"><Form.Control value={smtpPort} onChange={event => setSmtpPort(event.target.value.replace(/\D/g, ''))} inputMode="numeric" maxLength={5} /></Field>
+        <Field label="암호화">
+          <Form.Select value={smtpSecure} onChange={event => { const next = event.target.value as SmtpSecure; setSmtpSecure(next); setSmtpPort(next === 'tls' ? '587' : next === 'ssl' ? '465' : '25') }}>
+            <option value="ssl">SSL (465)</option>
+            <option value="tls">STARTTLS (587)</option>
+            <option value="none">없음 (localhost만)</option>
+          </Form.Select>
+        </Field>
+        <Field label="SMTP 계정"><Form.Control value={smtpUser} onChange={event => setSmtpUser(event.target.value)} placeholder="you@gmail.com" maxLength={254} autoComplete="off" /></Field>
+        <Field label="SMTP 비밀번호" hint={settings.smtpPasswordSet ? '저장되어 있습니다 · 바꿀 때만 입력' : undefined}><Form.Control type="password" value={smtpPassword} onChange={event => setSmtpPassword(event.target.value)} maxLength={200} autoComplete="new-password" /></Field>
+      </div>
+      <details>
+        <summary>Gmail로 보내는 방법</summary>
+        <ol>
+          <li>보내는 용도로 쓸 Gmail 계정에서 <b>2단계 인증</b>을 켭니다.</li>
+          <li>Google 계정 → 보안 → <b>앱 비밀번호</b>에서 16자리 비밀번호를 만듭니다. 평소 로그인 비밀번호는 사용할 수 없습니다.</li>
+          <li>SMTP 서버 <b>smtp.gmail.com</b>, 암호화 <b>SSL (465)</b>(또는 STARTTLS 587), 계정 <b>Gmail 전체 주소</b>, 비밀번호 <b>앱 비밀번호</b>를 입력합니다.</li>
+          <li>저장한 뒤 "테스트 보내기"로 확인합니다.</li>
+        </ol>
+      </details>
+      {last(settings.emailLast)}
+    </fieldset>
+    <fieldset>
+      <legend>구글 시트에 추가하기</legend>
+      <Form.Check id="sheet-enabled" type="switch" label="새 신청을 구글 시트에 한 줄씩 추가" checked={sheetEnabled} onChange={event => setSheetEnabled(event.target.checked)} />
+      <Field label="Apps Script 웹 앱 URL" hint="https://script.google.com/macros/s/…/exec"><Form.Control value={sheetUrl} onChange={event => setSheetUrl(event.target.value)} placeholder="https://script.google.com/macros/s/.../exec" maxLength={500} autoComplete="off" /></Field>
+      <Field label="시트 비밀 키" hint={settings.sheetSecretSet ? '저장되어 있습니다 · 바꿀 때만 입력' : '아래 스크립트의 TOKEN과 같은 값'}><Form.Control type="password" value={sheetSecret} onChange={event => setSheetSecret(event.target.value)} maxLength={100} autoComplete="new-password" /></Field>
+      {last(settings.sheetLast)}
+      <details>
+        <summary>구글 시트 연결 방법</summary>
+        <ol>
+          <li>구글 시트를 만들고 <b>확장 프로그램 → Apps Script</b>를 엽니다.</li>
+          <li>아래 코드를 붙여 넣고 TOKEN을 위의 "시트 비밀 키"와 같은 값으로 바꿉니다.</li>
+          <li><b>배포 → 새 배포 → 웹 앱</b>에서 실행 계정은 "나", 액세스 권한은 "모든 사용자"로 배포합니다.</li>
+          <li>배포 후 나오는 웹 앱 URL(…/exec)을 위 칸에 붙여 넣고 저장한 뒤 "테스트 보내기"를 눌러 시트에 줄이 추가되는지 확인합니다.</li>
+        </ol>
+        <pre className="ad-code">{appsScript}</pre>
+      </details>
+    </fieldset>
+    {message && <p role="status" className="ad-ok">{message}</p>}
+    <div className="ad-actions">
+      <button className="ad-btn primary" disabled={busy || !dirty}>{busy ? '처리 중...' : '설정 저장'}</button>
+      <button type="button" className="ad-btn" disabled={busy || dirty || (!settings.emailEnabled && !settings.sheetEnabled)} onClick={() => void test()}>테스트 보내기</button>
+    </div>
+    {dirty && <p className="ad-muted">저장하지 않은 변경이 있습니다. 테스트는 저장된 설정으로 보냅니다.</p>}
+  </form>
+}
+
 function Dashboard({ state, staff, onState }: { state: AdminState; staff: StaffAccount; onState: (state: AdminState) => void }) {
   const isAdmin = staff.role === 'admin'
-  const [tab, setTab] = useState<'reservations' | 'schedule' | 'staff'>('reservations')
+  const [tab, setTab] = useState<'reservations' | 'schedule' | 'staff' | 'notify'>('reservations')
   const [openId, setOpenId] = useState<string | null>(null)
   const [error, setError] = useState('')
 
@@ -623,7 +768,7 @@ function Dashboard({ state, staff, onState }: { state: AdminState; staff: StaffA
       return true
     } catch (cause) {
       setError(messageOf(cause))
-      if (cause instanceof ApiError && cause.status === 401) onState(await fetchAdminState().catch(() => ({ staff: null, setupNeeded: false, reservations: [], staffList: [] })))
+      if (cause instanceof ApiError && cause.status === 401) onState(await fetchAdminState().catch(() => ({ staff: null, setupNeeded: false, reservations: [], staffList: [], settings: null })))
       return false
     }
   }, [onState])
@@ -633,6 +778,7 @@ function Dashboard({ state, staff, onState }: { state: AdminState; staff: StaffA
       <button type="button" aria-current={tab === 'reservations'} onClick={() => { setOpenId(null); setTab('reservations') }}>예약 ({state.reservations.length})</button>
       <button type="button" aria-current={tab === 'schedule'} onClick={() => setTab('schedule')}>강사 스케줄</button>
       <button type="button" aria-current={tab === 'staff'} onClick={() => setTab('staff')}>강사 계정</button>
+      <button type="button" aria-current={tab === 'notify'} onClick={() => setTab('notify')}>알림 설정</button>
     </nav>
     : <h1 className="ad-title">내게 전달된 예약</h1>} actions={<div className="ad-user">
     <span>{staff.displayName}<small>{isAdmin ? '관리자' : '강사'}</small></span>
@@ -642,7 +788,9 @@ function Dashboard({ state, staff, onState }: { state: AdminState; staff: StaffA
     {error && <p role="alert" className="ad-error">{error}</p>}
     {tab === 'staff' && isAdmin
       ? <StaffPanel state={state} run={run} />
-      : tab === 'schedule' && isAdmin
+      : tab === 'notify' && isAdmin && state.settings
+        ? <NotifyPanel settings={state.settings} run={run} />
+        : tab === 'schedule' && isAdmin
         ? <SchedulePanel state={state} onOpen={id => { setOpenId(id); setTab('reservations') }} />
         : <ReservationsPanel key={openId ?? 'all'} state={state} isAdmin={isAdmin} run={run} initialId={openId} />}
   </Shell>

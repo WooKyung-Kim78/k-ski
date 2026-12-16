@@ -1,46 +1,47 @@
 <?php
 declare(strict_types=1);
 
-const RESERVATION_SELECT = 'SELECT r.*, c.email AS customer_email, s.display_name AS staff_name
+const RESERVATION_SELECT = 'SELECT r.*, s.display_name AS staff_name
     FROM reservations r
-    JOIN customers c ON c.id = r.customer_id
     LEFT JOIN staff s ON s.id = r.staff_id';
 
-/** What a customer sees about their own reservation. */
-function customer_view(array $row): array
+/** The quote request fields shared by every view. */
+function lesson_view(array $row): array
 {
     return [
         'id' => $row['id'],
-        'createdAt' => $row['created_at'],
         'date' => $row['lesson_date'],
         'startTime' => $row['start_time'],
         'hours' => (int) $row['hours'],
         'students' => (int) $row['students'],
+        'studentKids' => (bool) $row['student_kids'],
+        'studentAdults' => (bool) $row['student_adults'],
+        'discipline' => (string) $row['discipline'],
+        'experience' => (string) $row['experience'],
         'liftHours' => (int) $row['lift_hours'],
         'equipment' => (int) $row['equipment'],
         'clothing' => (int) $row['clothing'],
+        'helmet' => (int) $row['helmet'],
+        'inquiry' => (string) ($row['inquiry'] ?? ''),
         'name' => $row['name'],
         'phone' => $row['phone'],
-        'lessonPrice' => (int) $row['lesson_price'],
         'status' => $row['status'],
     ];
 }
 
-/** What an instructor sees about a reservation handed to them (no email, no price). */
+/** What a customer sees right after sending a quote request. */
+function customer_view(array $row): array
+{
+    return lesson_view($row) + [
+        'createdAt' => $row['created_at'],
+        'lessonPrice' => (int) $row['lesson_price'],
+    ];
+}
+
+/** What an instructor sees about a reservation handed to them (no price). */
 function instructor_view(array $row): array
 {
-    return [
-        'id' => $row['id'],
-        'date' => $row['lesson_date'],
-        'startTime' => $row['start_time'],
-        'hours' => (int) $row['hours'],
-        'students' => (int) $row['students'],
-        'liftHours' => (int) $row['lift_hours'],
-        'equipment' => (int) $row['equipment'],
-        'clothing' => (int) $row['clothing'],
-        'name' => $row['name'],
-        'phone' => $row['phone'],
-        'status' => $row['status'],
+    return lesson_view($row) + [
         'adminNote' => (string) ($row['admin_note'] ?? ''),
         'deliveredAt' => $row['delivered_at'],
         'progress' => (string) ($row['progress'] ?? ''),
@@ -59,7 +60,7 @@ function admin_view(array $row): array
     $deposit = (int) $row['deposit'];
     $balance = (int) $row['balance'];
     return customer_view($row) + [
-        'email' => $row['customer_email'],
+        'email' => (string) ($row['email'] ?? ''),
         'adminNote' => (string) ($row['admin_note'] ?? ''),
         'staffId' => $row['staff_id'] === null ? null : (int) $row['staff_id'],
         'staffName' => $row['staff_name'],
@@ -80,13 +81,6 @@ function admin_view(array $row): array
         'balance' => $balance,
         'paidTotal' => $deposit + $balance,
     ];
-}
-
-function customer_reservations(PDO $pdo, int $customerId): array
-{
-    $query = $pdo->prepare(RESERVATION_SELECT . " WHERE r.customer_id = ? AND r.status <> 'cancelled' ORDER BY r.created_at DESC, r.id");
-    $query->execute([$customerId]);
-    return array_map('customer_view', $query->fetchAll());
 }
 
 function find_reservation(PDO $pdo, string $id): ?array

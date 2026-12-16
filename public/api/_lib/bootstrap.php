@@ -7,6 +7,7 @@ mb_internal_encoding('UTF-8');
 require __DIR__ . '/rules.php';
 require __DIR__ . '/auth.php';
 require __DIR__ . '/reservations.php';
+require __DIR__ . '/notify.php';
 require __DIR__ . '/staff.php';
 
 final class ApiError extends RuntimeException
