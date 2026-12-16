@@ -19,6 +19,7 @@ const SETTING_DEFAULTS = [
     'sheet_secret' => '',
     'email_last' => '',
     'sheet_last' => '',
+    'custom_holidays' => '[]',
 ];
 const SMTP_SECURE_MODES = ['ssl', 'tls', 'none'];
 const WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
@@ -33,6 +34,35 @@ function load_settings(PDO $pdo): array
         }
     }
     return $settings;
+}
+
+/** @return list<array{date: string, name: string}> */
+function custom_holidays(array $settings): array
+{
+    try {
+        $holidays = json_decode($settings['custom_holidays'], true, 8, JSON_THROW_ON_ERROR);
+    } catch (JsonException $error) {
+        throw new RuntimeException('Stored custom holidays are invalid.', 0, $error);
+    }
+    if (!is_array($holidays)) {
+        throw new RuntimeException('Stored custom holidays are invalid.');
+    }
+    foreach ($holidays as $holiday) {
+        if (!is_array($holiday) || !is_string($holiday['date'] ?? null) || !is_string($holiday['name'] ?? null)) {
+            throw new RuntimeException('Stored custom holidays are invalid.');
+        }
+    }
+    return array_values($holidays);
+}
+
+/** @return array<string, string> */
+function holiday_calendar(PDO $pdo): array
+{
+    $holidays = HOLIDAYS;
+    foreach (custom_holidays(load_settings($pdo)) as $holiday) {
+        $holidays[$holiday['date']] = $holiday['name'];
+    }
+    return $holidays;
 }
 
 /** @param array<string, string> $values */
@@ -64,6 +94,7 @@ function settings_view(array $settings): array
         'sheetSecretSet' => $settings['sheet_secret'] !== '',
         'emailLast' => $settings['email_last'],
         'sheetLast' => $settings['sheet_last'],
+        'customHolidays' => custom_holidays($settings),
     ];
 }
 
@@ -88,6 +119,36 @@ function is_sheet_url(string $url): bool
  */
 function validate_notify_settings(array $body, array $current): array
 {
+    $values = $current;
+    if (array_key_exists('customHolidays', $body)) {
+        if (!is_array($body['customHolidays'])) {
+            throw new ApiError(422, '추가 공휴일 목록이 올바르지 않습니다.');
+        }
+        $custom = [];
+        foreach ($body['customHolidays'] as $holiday) {
+            if (!is_array($holiday) || !is_string($holiday['date'] ?? null) || !is_string($holiday['name'] ?? null)) {
+                throw new ApiError(422, '공휴일 날짜와 이름을 입력해 주세요.');
+            }
+            $date = $holiday['date'];
+            $name = trim($holiday['name']);
+            if (!is_calendar_date($date) || $date < SEASON_START || $date > SEASON_END) {
+                throw new ApiError(422, '공휴일은 26/27 시즌(2026-12-01~2027-03-31) 안에서 선택해 주세요.');
+            }
+            if ($name === '' || mb_strlen($name) > 40) {
+                throw new ApiError(422, '공휴일 이름을 1~40자 이내로 입력해 주세요.');
+            }
+            if (array_key_exists($date, $custom)) {
+                throw new ApiError(422, '같은 날짜를 여러 번 추가할 수 없습니다.');
+            }
+            $custom[$date] = $name;
+        }
+        ksort($custom);
+        $values['custom_holidays'] = json_encode(array_map(
+            static fn (string $date, string $name): array => ['date' => $date, 'name' => $name],
+            array_keys($custom),
+            array_values($custom),
+        ), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
     foreach (['emailEnabled', 'sheetEnabled'] as $flag) {
         if (array_key_exists($flag, $body) && !is_bool($body[$flag])) {
             throw new ApiError(422, '알림 사용 여부가 올바르지 않습니다.');
@@ -101,7 +162,6 @@ function validate_notify_settings(array $body, array $current): array
     if (array_key_exists('smtpPort', $body) && (!is_int($body['smtpPort']) || $body['smtpPort'] < 1 || $body['smtpPort'] > 65535)) {
         throw new ApiError(422, 'SMTP 포트는 1~65535 사이의 숫자로 입력해 주세요.');
     }
-    $values = $current;
     if (array_key_exists('smtpHost', $body)) {
         $host = strtolower(trim($body['smtpHost']));
         if ($host !== '' && preg_match('/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/', $host) !== 1) {
@@ -170,12 +230,12 @@ function validate_notify_settings(array $body, array $current): array
     return $values;
 }
 
-function day_label(string $date): string
+function day_label(string $date, array $holidays = HOLIDAYS): string
 {
     $weekday = WEEKDAY_NAMES[(int) (new DateTimeImmutable($date . ' 12:00:00'))->format('w')];
-    $kind = day_kind($date);
+    $kind = day_kind($date, $holidays);
     return $date . " ($weekday) · " . match ($kind) {
-        'holiday' => '공휴일(' . HOLIDAYS[$date] . ')',
+        'holiday' => '공휴일(' . $holidays[$date] . ')',
         'weekend' => '주말',
         default => '주중',
     };
@@ -192,17 +252,17 @@ function format_phone(string $phone): string
  * @param array $row a reservations row
  * @return array<string, string>
  */
-function quote_fields(array $row): array
+function quote_fields(array $row, array $holidays = HOLIDAYS): array
 {
     $hours = (int) $row['hours'];
     $groups = array_filter([(int) $row['student_kids'] === 1 ? '유아/초등생' : null, (int) $row['student_adults'] === 1 ? '중/고등/성인' : null]);
     $count = static fn (int $value, string $unit): string => $value === 0 ? '필요 없음' : $value . $unit;
     $price = (int) $row['lesson_price'];
-    $surcharge = day_kind($row['lesson_date']) === 'weekday' ? 0 : WEEKEND_SURCHARGE * (int) $row['students'];
+    $surcharge = day_kind($row['lesson_date'], $holidays) === 'weekday' ? 0 : WEEKEND_SURCHARGE * (int) $row['students'];
     return [
         '접수번호' => strtoupper(substr((string) $row['id'], 0, 8)),
         '접수일시' => (string) $row['created_at'],
-        '수강일자' => day_label($row['lesson_date']),
+        '수강일자' => day_label($row['lesson_date'], $holidays),
         '강습시간' => $row['start_time'] . ' ~ ' . end_time($row['start_time'], $hours) . " ({$hours}시간)",
         '수강생 수' => (int) $row['students'] . '명',
         '강습생' => $groups === [] ? '-' : implode(', ', $groups),
@@ -448,7 +508,7 @@ function remember_notify_result(PDO $pdo, string $channel, ?Throwable $error, st
 function dispatch_notifications(PDO $pdo, array $row, bool $test = false): void
 {
     $settings = load_settings($pdo);
-    $fields = quote_fields($row);
+    $fields = quote_fields($row, holiday_calendar($pdo));
     $replyTo = $test ? (split_recipients($settings['email_to'])[0] ?? '') : (string) ($row['email'] ?? '');
     $senders = [
         'email' => static fn () => send_quote_mail($settings, $fields, $test, filter_var($replyTo, FILTER_VALIDATE_EMAIL) === false ? '' : $replyTo),
@@ -487,7 +547,7 @@ function notify_new_request(PDO $pdo, string $id): void
 }
 
 /** A made-up request for the admin page's "send a test" button. */
-function sample_quote_row(): array
+function sample_quote_row(array $holidays = HOLIDAYS): array
 {
     $date = today() < SEASON_START ? SEASON_START : (today() > SEASON_END ? SEASON_END : today());
     return [
@@ -501,7 +561,7 @@ function sample_quote_row(): array
         'student_adults' => 1,
         'discipline' => 'ski',
         'experience' => 'beginner',
-        'lift_hours' => 2,
+        'lift_hours' => 3,
         'equipment' => 2,
         'clothing' => 0,
         'helmet' => 2,
@@ -509,6 +569,6 @@ function sample_quote_row(): array
         'name' => '테스트',
         'phone' => '01012345678',
         'email' => '',
-        'lesson_price' => lesson_price($date, 2, 2),
+        'lesson_price' => lesson_price($date, 2, 2, $holidays),
     ];
 }

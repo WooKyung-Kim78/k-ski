@@ -54,6 +54,12 @@ export interface NotifySettings {
   sheetSecretSet: boolean
   emailLast: string
   sheetLast: string
+  customHolidays: CustomHoliday[]
+}
+
+export interface CustomHoliday {
+  date: string
+  name: string
 }
 
 export type SmtpSecure = 'ssl' | 'tls' | 'none'
@@ -70,6 +76,7 @@ export interface NotifySettingsEdit {
   sheetEnabled: boolean
   sheetUrl: string
   sheetSecret: string
+  customHolidays: CustomHoliday[]
 }
 
 export interface AdminState {
@@ -120,6 +127,8 @@ function isNotifySettings(value: unknown): value is NotifySettings {
     && typeof item.smtpUser === 'string' && typeof item.smtpPasswordSet === 'boolean'
     && typeof item.sheetEnabled === 'boolean' && typeof item.sheetUrl === 'string' && typeof item.sheetSecretSet === 'boolean'
     && typeof item.emailLast === 'string' && typeof item.sheetLast === 'string'
+    && Array.isArray(item.customHolidays) && item.customHolidays.every(holiday => typeof holiday === 'object' && holiday !== null
+      && typeof holiday.date === 'string' && typeof holiday.name === 'string')
 }
 
 function toState(data: Record<string, unknown>): AdminState {

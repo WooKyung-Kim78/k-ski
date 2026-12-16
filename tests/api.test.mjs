@@ -115,7 +115,9 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
 
   test('the old customer login and reservation list are gone', async () => {
     assert.equal((await fetch(`${base}/auth.php`)).status, 404)
-    assert.equal((await client().call('reservations.php')).status, 405)
+    const calendar = await client().call('reservations.php')
+    assert.equal(calendar.status, 200)
+    assert.deepEqual(calendar.body.holidays, holidays, 'the public endpoint exposes only the holiday calendar')
     assert.equal((await client().call('reservations.php', { action: 'cancel', id: 'x' })).status, 400)
     assert.equal((await client().call('reservations.php', { action: 'login', email: 'a@b.co', password: 'password1' })).status, 400)
   })
@@ -146,6 +148,7 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       { students: '2' },
       { hours: 5 },
       { liftHours: 1 },
+      { liftHours: 2 },
       { liftHours: 5 },
       { equipment: 4 },
       { clothing: -1 },
@@ -230,6 +233,7 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body))
       const saved = confirmed.body.reservations.find(item => item.id === 'legacy-1')
       assert.deepEqual([saved.status, saved.startTime, saved.lessonPrice], ['confirmed', '10:00', 160000], 'the price that was quoted does not change')
+      assert.equal(saved.liftHours, 2, 'the removed lift choice is preserved for an unchanged legacy request')
       assert.equal((await staffCall(admin, 'update_reservation', { ...legacy, startTime: '12:00' })).status, 422, 'a changed start time must follow the new timetable')
       const moved = await staffCall(admin, 'update_reservation', { ...legacy, startTime: '09:00', discipline: 'ski', experience: 'beginner', studentKids: true })
       assert.equal(moved.body.reservations.find(item => item.id === 'legacy-1').lessonPrice, 160000)
@@ -320,11 +324,25 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
 
     test('notification settings are admin-only, validated and never reveal the sheet secret', async () => {
       const initial = (await admin.call('admin.php')).body.settings
-      assert.deepEqual(initial, { emailEnabled: false, emailTo: '', smtpHost: '', smtpPort: 465, smtpSecure: 'ssl', smtpUser: '', smtpPasswordSet: false, sheetEnabled: false, sheetUrl: '', sheetSecretSet: false, emailLast: '', sheetLast: '' })
+      assert.deepEqual(initial, { emailEnabled: false, emailTo: '', smtpHost: '', smtpPort: 465, smtpSecure: 'ssl', smtpUser: '', smtpPasswordSet: false, sheetEnabled: false, sheetUrl: '', sheetSecretSet: false, emailLast: '', sheetLast: '', customHolidays: [] })
       assert.equal((await staffCall(admin, 'test_notify')).status, 422, 'nothing is switched on yet')
+
+      const customHoliday = { date: '2027-01-12', name: '임시공휴일' }
+      const holidaySaved = await staffCall(admin, 'save_settings', { customHolidays: [customHoliday] })
+      assert.equal(holidaySaved.status, 200, JSON.stringify(holidaySaved.body))
+      assert.deepEqual(holidaySaved.body.settings.customHolidays, [customHoliday])
+      assert.equal((await client().call('reservations.php')).body.holidays[customHoliday.date], customHoliday.name)
+      const holidayQuote = await quote(client(), { date: customHoliday.date })
+      assert.equal(holidayQuote.status, 200, JSON.stringify(holidayQuote.body))
+      assert.equal(holidayQuote.body.reservation.lessonPrice, 220000, 'a saved weekday holiday receives the surcharge')
+      const settingsWithHoliday = (await admin.call('admin.php')).body.settings
 
       const sheetUrl = 'https://script.google.com/macros/s/AKfycbxTEST/exec'
       for (const bad of [
+        { customHolidays: [{ date: '2027-02-30', name: '잘못된 날짜' }] },
+        { customHolidays: [{ date: '2027-04-01', name: '시즌 외 날짜' }] },
+        { customHolidays: [{ date: '2027-01-13', name: '' }] },
+        { customHolidays: [{ date: '2027-01-13', name: '중복1' }, { date: '2027-01-13', name: '중복2' }] },
         { emailEnabled: true },
         { emailEnabled: 'yes' },
         { emailTo: 'not-an-email' },
@@ -345,17 +363,18 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       ]) {
         assert.equal((await staffCall(admin, 'save_settings', bad)).status, 422, JSON.stringify(bad))
       }
-      assert.deepEqual((await admin.call('admin.php')).body.settings, initial, 'rejected requests change nothing')
+      assert.deepEqual((await admin.call('admin.php')).body.settings, settingsWithHoliday, 'rejected requests change nothing')
 
       const saved = await staffCall(admin, 'save_settings', { emailEnabled: true, emailTo: ' Owner@Example.com; staff@example.com ', smtpHost: ' SMTP.Gmail.com ', smtpPort: 587, smtpSecure: 'tls', smtpUser: 'shop@gmail.com', smtpPassword: 'app-password-1', sheetEnabled: true, sheetUrl, sheetSecret: 'sheet-secret-1' })
       assert.equal(saved.status, 200, JSON.stringify(saved.body))
-      assert.deepEqual(saved.body.settings, { emailEnabled: true, emailTo: 'owner@example.com, staff@example.com', smtpHost: 'smtp.gmail.com', smtpPort: 587, smtpSecure: 'tls', smtpUser: 'shop@gmail.com', smtpPasswordSet: true, sheetEnabled: true, sheetUrl, sheetSecretSet: true, emailLast: '', sheetLast: '' })
+      assert.deepEqual(saved.body.settings, { emailEnabled: true, emailTo: 'owner@example.com, staff@example.com', smtpHost: 'smtp.gmail.com', smtpPort: 587, smtpSecure: 'tls', smtpUser: 'shop@gmail.com', smtpPasswordSet: true, sheetEnabled: true, sheetUrl, sheetSecretSet: true, emailLast: '', sheetLast: '', customHolidays: [customHoliday] })
       assert.equal(JSON.stringify(saved.body).includes('sheet-secret-1') || JSON.stringify(saved.body).includes('app-password-1'), false)
 
       const kept = await staffCall(admin, 'save_settings', { emailTo: 'owner@example.com', sheetSecret: '', smtpPassword: '' })
       assert.deepEqual([kept.body.settings.emailTo, kept.body.settings.sheetSecretSet, kept.body.settings.smtpPasswordSet, kept.body.settings.sheetEnabled], ['owner@example.com', true, true, true], 'omitted fields and empty secrets keep their values')
       // The rest of the suite sends mail through the notification folder, not through a real SMTP server.
       assert.equal((await staffCall(admin, 'save_settings', { smtpHost: '' })).body.settings.smtpHost, '')
+      assert.deepEqual((await staffCall(admin, 'save_settings', { customHolidays: [] })).body.settings.customHolidays, [])
     })
 
     test('mail is delivered through an SMTP server with login', async () => {

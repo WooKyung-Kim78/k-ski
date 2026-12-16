@@ -111,7 +111,7 @@ handle([
         if ($current === null) {
             throw new ApiError(404, '예약을 찾지 못했습니다.');
         }
-        $lesson = validate_reservation($body, $current);
+        $lesson = validate_reservation($body, $current, holiday_calendar($pdo));
         $status = $body['status'] ?? null;
         if (!in_array($status, RESERVATION_STATUSES, true)) {
             throw new ApiError(422, '예약 상태를 선택해 주세요.');
@@ -175,7 +175,7 @@ handle([
         if ($settings['email_enabled'] !== '1' && $settings['sheet_enabled'] !== '1') {
             throw new ApiError(422, '켜져 있는 알림이 없습니다. 먼저 설정을 저장해 주세요.');
         }
-        dispatch_notifications($pdo, sample_quote_row(), true);
+        dispatch_notifications($pdo, sample_quote_row(holiday_calendar($pdo)), true);
         return admin_state($pdo, $admin);
     },
 

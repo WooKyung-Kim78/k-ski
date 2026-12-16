@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { allowedStarts, ApiError, clothingCounts, dayKind, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, formatDate, helmetCounts, INQUIRY_MAX, isStartAllowed, lessonHours, lessonPrices, liftHourOptions, minimumDate, money, NIGHT_START, SEASON_END, startTimes, studentCounts, submitQuote, surcharge, WEEKEND_SURCHARGE } from '../booking'
+import { allowedStarts, ApiError, clothingCounts, dayKind, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, fetchHolidayCalendar, formatDate, helmetCounts, holidays, INQUIRY_MAX, isStartAllowed, lessonHours, lessonPrices, liftHourOptions, minimumDate, money, NIGHT_START, SEASON_END, startTimes, studentCounts, submitQuote, surcharge, WEEKEND_SURCHARGE } from '../booking'
 import type { Discipline, Experience, ItemCount, LessonHours, LiftHours, Reservation, StartTime, StudentCount } from '../booking'
 import './reservation.css'
 
@@ -58,7 +58,19 @@ export function BookingSection() {
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState<Reservation | null>(null)
+  const [holidayCalendar, setHolidayCalendar] = useState<Record<string, string> | null>(null)
+  const [holidayLoadError, setHolidayLoadError] = useState('')
   const doneRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    let active = true
+    void fetchHolidayCalendar().then(calendar => {
+      if (active) setHolidayCalendar(calendar)
+    }).catch(error => {
+      if (active) setHolidayLoadError(messageOf(error, '공휴일 정보를 불러오지 못했습니다. 다시 시도해 주세요.'))
+    })
+    return () => { active = false }
+  }, [])
 
   const seasonOver = minimumDate() > SEASON_END
   const dateValid = !seasonOver && date >= minimumDate() && date <= SEASON_END && /^\d{4}-\d{2}-\d{2}$/.test(date)
@@ -106,8 +118,9 @@ export function BookingSection() {
   }
 
   const basePrice = lessonPrices[students][hours]
-  const extra = dateValid ? surcharge(date, students) : 0
-  const kind = dateValid ? dayKind(date) : 'weekday'
+  const activeHolidayCalendar = holidayCalendar ?? holidays
+  const extra = dateValid ? surcharge(date, students, activeHolidayCalendar) : 0
+  const kind = dateValid ? dayKind(date, activeHolidayCalendar) : 'weekday'
 
   return <>
     <p className="rv-lead">날짜와 강습 내용을 골라 보내 주시면, 확인 후 최종 견적을 적어 주신 연락처로 문자로 안내해 드립니다. 예약금 입금 후 예약이 확정됩니다.</p>
@@ -127,7 +140,12 @@ export function BookingSection() {
             <span className="rv-label">수강 일자<small>26/27 시즌 · 3월 31일까지</small></span>
             <input type="date" value={date} min={minimumDate()} max={SEASON_END} disabled={seasonOver} onChange={event => setDate(event.target.value)} required />
           </label>
-          {dateValid && <p className={`rv-daykind ${kind}`}>{formatDate(date)} · <b>{dayKindLabel(date)}</b>{kind !== 'weekday' && <> · 1인당 {money(WEEKEND_SURCHARGE)}원이 추가됩니다</>}</p>}
+          {dateValid && <p className={`rv-daykind ${kind}`}>{formatDate(date)} · <b>{dayKindLabel(date, activeHolidayCalendar)}</b>{kind !== 'weekday' && <> · 1인당 {money(WEEKEND_SURCHARGE)}원이 추가됩니다</>}</p>}
+          {holidayCalendar === null && <Notice>{holidayLoadError || '공휴일 정보를 불러오는 중입니다.'}</Notice>}
+          {holidayCalendar === null && holidayLoadError && <button type="button" className="rv-link" onClick={() => {
+            setHolidayLoadError('')
+            void fetchHolidayCalendar().then(setHolidayCalendar).catch(error => setHolidayLoadError(messageOf(error, '공휴일 정보를 불러오지 못했습니다. 다시 시도해 주세요.')))
+          }}>다시 시도</button>}
           {seasonOver && <Notice>26/27 시즌 견적 신청이 종료되었습니다.</Notice>}
         </section>
 
@@ -199,7 +217,7 @@ export function BookingSection() {
       <aside className="rv-summary" aria-label="견적 신청 요약">
         <h3>견적 신청 요약</h3>
         <dl>
-          <div><dt>수강 일자</dt><dd>{dateValid ? `${formatDate(date)} (${dayKindLabel(date)})` : '-'}</dd></div>
+          <div><dt>수강 일자</dt><dd>{dateValid ? `${formatDate(date)} (${dayKindLabel(date, activeHolidayCalendar)})` : '-'}</dd></div>
           <div><dt>수강 인원</dt><dd>{students}명</dd></div>
           <div><dt>강습 시간</dt><dd>{hours}시간</dd></div>
           <div><dt>시작 시간</dt><dd>{startTime ? `${startTime} – ${endTime(startTime, hours)}` : '선택 전'}</dd></div>
@@ -215,7 +233,7 @@ export function BookingSection() {
         <p className="rv-price"><span>강습비</span><b>{money(basePrice + extra)}<small>원</small></b></p>
         <p className="rv-fine">패찰·보험 포함 팀 가격이며, 주말·공휴일은 1인당 {money(WEEKEND_SURCHARGE)}원이 추가됩니다. 리프트권·장비·의류·헬멧 요금은 확인 후 문자로 최종 견적과 함께 안내해 드립니다.</p>
         {formError && <Notice>{formError}</Notice>}
-        <button type="submit" className="btn btn-call" disabled={submitting || seasonOver || !agreed}>{submitting ? '신청 중...' : '견적 신청하기'}</button>
+        <button type="submit" className="btn btn-call" disabled={submitting || seasonOver || !agreed || holidayCalendar === null}>{submitting ? '신청 중...' : '견적 신청하기'}</button>
       </aside>
     </form>
   </>

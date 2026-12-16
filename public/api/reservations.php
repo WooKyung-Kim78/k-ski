@@ -4,13 +4,17 @@ declare(strict_types=1);
 require __DIR__ . '/_lib/bootstrap.php';
 
 handle([
+    'GET' => function (): array {
+        return ['holidays' => holiday_calendar(db())];
+    },
+
     'POST:create' => function (array $body): array {
-        $lesson = validate_reservation($body);
+        $pdo = db();
+        $lesson = validate_reservation($body, null, holiday_calendar($pdo));
         if (($body['privacyAgreed'] ?? false) !== true) {
             throw new ApiError(422, '개인정보 수집·이용에 동의해 주세요.');
         }
         assert_lesson_not_past($lesson['date']);
-        $pdo = db();
         throttle_quote($pdo);
 
         $row = [

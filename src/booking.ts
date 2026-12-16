@@ -12,7 +12,7 @@ export const allowedStarts: Record<LessonHours, readonly StartTime[]> = {
   4: ['09:00', '11:00', '13:00', '15:00'],
 }
 // 0 means no lift ticket is needed.
-export const liftHourOptions = [0, 2, 3, 4] as const
+export const liftHourOptions = [0, 3, 4] as const
 export const equipmentCounts = [0, 1, 2, 3] as const
 export const clothingCounts = [0, 1, 2, 3] as const
 export const helmetCounts = [0, 1, 2, 3] as const
@@ -35,6 +35,7 @@ export type StudentCount = typeof studentCounts[number]
 export type LessonHours = typeof lessonHours[number]
 export type StartTime = typeof startTimes[number]
 export type LiftHours = typeof liftHourOptions[number]
+export type StoredLiftHours = LiftHours | 2
 export type ItemCount = typeof equipmentCounts[number]
 export type Discipline = keyof typeof disciplines
 export type Experience = keyof typeof experiences
@@ -60,7 +61,7 @@ export interface LessonFields {
   // Empty for requests saved before these questions existed.
   discipline: Discipline | ''
   experience: Experience | ''
-  liftHours: LiftHours
+  liftHours: StoredLiftHours
   equipment: ItemCount
   clothing: ItemCount
   helmet: ItemCount
@@ -74,7 +75,7 @@ export interface Reservation extends LessonFields {
   lessonPrice: number
   status: ReservationStatus
 }
-export type QuoteRequest = Omit<LessonFields, 'discipline' | 'experience'> & { discipline: Discipline; experience: Experience; email: string; privacyAgreed: true }
+export type QuoteRequest = Omit<LessonFields, 'discipline' | 'experience' | 'liftHours'> & { discipline: Discipline; experience: Experience; liftHours: LiftHours; email: string; privacyAgreed: true }
 
 export function money(value: number) {
   return new Intl.NumberFormat('ko-KR').format(value)
@@ -96,23 +97,23 @@ export function formatPhone(phone: string) {
   return phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3')
 }
 
-export function dayKind(date: string): DayKind {
-  if (date in holidays) return 'holiday'
+export function dayKind(date: string, holidayCalendar: Readonly<Record<string, string>> = holidays): DayKind {
+  if (date in holidayCalendar) return 'holiday'
   const weekday = new Date(`${date}T12:00:00`).getDay()
   return weekday === 0 || weekday === 6 ? 'weekend' : 'weekday'
 }
 
-export function dayKindLabel(date: string) {
-  const kind = dayKind(date)
-  return kind === 'holiday' ? `공휴일(${holidays[date]})` : kind === 'weekend' ? '주말' : '주중'
+export function dayKindLabel(date: string, holidayCalendar: Readonly<Record<string, string>> = holidays) {
+  const kind = dayKind(date, holidayCalendar)
+  return kind === 'holiday' ? `공휴일(${holidayCalendar[date]})` : kind === 'weekend' ? '주말' : '주중'
 }
 
-export function surcharge(date: string, students: StudentCount) {
-  return dayKind(date) === 'weekday' ? 0 : WEEKEND_SURCHARGE * students
+export function surcharge(date: string, students: StudentCount, holidayCalendar: Readonly<Record<string, string>> = holidays) {
+  return dayKind(date, holidayCalendar) === 'weekday' ? 0 : WEEKEND_SURCHARGE * students
 }
 
-export function lessonPrice(date: string, students: StudentCount, hours: LessonHours) {
-  return lessonPrices[students][hours] + surcharge(date, students)
+export function lessonPrice(date: string, students: StudentCount, hours: LessonHours, holidayCalendar: Readonly<Record<string, string>> = holidays) {
+  return lessonPrices[students][hours] + surcharge(date, students, holidayCalendar)
 }
 
 export function isStartAllowed(start: string, hours: LessonHours) {
@@ -144,7 +145,7 @@ export function isLessonFields(value: unknown): value is LessonFields {
     && typeof item.studentKids === 'boolean' && typeof item.studentAdults === 'boolean'
     && typeof item.discipline === 'string' && (item.discipline === '' || item.discipline in disciplines)
     && typeof item.experience === 'string' && (item.experience === '' || item.experience in experiences)
-    && isLiftHours(item.liftHours) && isItemCount(item.equipment) && isItemCount(item.clothing) && isItemCount(item.helmet)
+    && (isLiftHours(item.liftHours) || item.liftHours === 2) && isItemCount(item.equipment) && isItemCount(item.clothing) && isItemCount(item.helmet)
     && typeof item.inquiry === 'string' && typeof item.name === 'string' && typeof item.phone === 'string'
 }
 
@@ -183,6 +184,18 @@ export async function request(path: string, body?: Record<string, unknown>): Pro
   }
   if (record === null) throw invalidResponse()
   return record
+}
+
+export async function fetchHolidayCalendar(): Promise<Record<string, string>> {
+  const { holidays: calendar } = await request('reservations.php')
+  if (typeof calendar !== 'object' || calendar === null || Array.isArray(calendar)) throw invalidResponse()
+  const entries = Object.entries(calendar)
+  const validated: Record<string, string> = {}
+  for (const [date, name] of entries) {
+    if (!isDateInSeason(date) || typeof name !== 'string' || name.trim() === '') throw invalidResponse()
+    validated[date] = name
+  }
+  return validated
 }
 
 export async function submitQuote(input: QuoteRequest): Promise<Reservation> {

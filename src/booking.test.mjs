@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { allowedStarts, ApiError, dayKind, endTime, formatDate, formatPhone, holidays, isReservation, isStartAllowed, lessonHours, lessonPrice, lessonPrices, localDate, minimumDate, SEASON_START, startTimes, studentCounts, submitQuote, surcharge } from './booking.ts'
+import { allowedStarts, ApiError, dayKind, dayKindLabel, endTime, formatDate, formatPhone, holidays, isLessonFields, isReservation, isStartAllowed, lessonHours, lessonPrice, lessonPrices, localDate, minimumDate, SEASON_START, startTimes, studentCounts, submitQuote, surcharge } from './booking.ts'
 
 const reservation = {
   id: 'test-reservation',
@@ -45,7 +45,11 @@ test('weekday lesson prices match the price table for every student count and du
 })
 
 test('weekends and public holidays add 10,000 won per student', () => {
-  assert.deepEqual(['2026-12-21', '2026-12-19', '2026-12-20', '2026-12-25', '2027-02-09'].map(dayKind), ['weekday', 'weekend', 'weekend', 'holiday', 'holiday'])
+  assert.deepEqual(['2026-12-21', '2026-12-19', '2026-12-20', '2026-12-25', '2027-02-09'].map(date => dayKind(date)), ['weekday', 'weekend', 'weekend', 'holiday', 'holiday'])
+  const additionalHoliday = { '2027-01-12': '임시공휴일' }
+  assert.equal(dayKind('2027-01-12', additionalHoliday), 'holiday')
+  assert.equal(dayKindLabel('2027-01-12', additionalHoliday), '공휴일(임시공휴일)')
+  assert.equal(surcharge('2027-01-12', 2, additionalHoliday), 20000)
   assert.equal(lessonPrice('2026-12-19', 1, 2), 170000)
   assert.equal(lessonPrice('2026-12-25', 3, 4), 390000 + 30000)
   assert.equal(lessonPrice('2027-02-09', 2, 3), 280000 + 20000)
@@ -76,6 +80,7 @@ test('local date formatting preserves calendar components', () => {
 test('reservation shape validation rejects out-of-catalog values but keeps older requests readable', () => {
   assert.equal(isReservation(reservation), true)
   assert.equal(isReservation({ ...reservation, liftHours: 0 }), true, 'no lift ticket is a valid choice')
+  assert.equal(isReservation({ ...reservation, liftHours: 2 }), true, 'legacy records with the removed lift ticket remain readable')
   assert.equal(isReservation({ ...reservation, startTime: '10:00', discipline: '', experience: '' }), true, 'requests saved before the change stay readable')
   for (const invalid of [null, {}, { ...reservation, students: 4 }, { ...reservation, hours: 5 }, { ...reservation, startTime: '9:00' }, { ...reservation, liftHours: 1 }, { ...reservation, equipment: 4 }, { ...reservation, helmet: 4 }, { ...reservation, discipline: 'snow' }, { ...reservation, studentKids: 'yes' }, { ...reservation, date: '2027-02-31' }, { ...reservation, status: 'unknown' }, { ...reservation, lessonPrice: '160000' }]) {
     assert.equal(isReservation(invalid), false)

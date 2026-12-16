@@ -219,6 +219,8 @@ button.ad-status:hover{filter:brightness(.92)}
 .ad-checks .form-check{margin:0;min-height:0}
 .ad-notify{display:grid;gap:16px;max-width:760px}
 .ad-notify fieldset{display:grid;gap:12px;margin:0;padding:18px 20px;border:0;border-radius:14px;background:#fff;box-shadow:0 0 0 1px var(--line) inset}
+.ad-holiday-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.ad-holiday-list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:var(--frost)}
 .ad-notify legend{float:none;width:auto;margin:0 0 4px;padding:0;font-size:1.1rem;font-weight:800}
 .ad-notify .ad-last{margin:0;font-size:14px;color:var(--muted)}
 .ad-notify .ad-sub{margin:6px 0 0;font-size:1rem;font-weight:800}

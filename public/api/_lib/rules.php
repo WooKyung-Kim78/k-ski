@@ -14,7 +14,7 @@ const ALLOWED_STARTS = [
     4 => ['09:00', '11:00', '13:00', '15:00'],
 ];
 // 0 means no lift ticket is needed.
-const LIFT_HOURS = [0, 2, 3, 4];
+const LIFT_HOURS = [0, 3, 4];
 const EQUIPMENT_COUNTS = [0, 1, 2, 3];
 const CLOTHING_COUNTS = [0, 1, 2, 3];
 const HELMET_COUNTS = [0, 1, 2, 3];
@@ -47,17 +47,17 @@ function today(): string
 }
 
 /** 'holiday', 'weekend' or 'weekday' for a YYYY-MM-DD date. */
-function day_kind(string $date): string
+function day_kind(string $date, array $holidays = HOLIDAYS): string
 {
-    if (isset(HOLIDAYS[$date])) {
+    if (isset($holidays[$date])) {
         return 'holiday';
     }
     return in_array((new DateTimeImmutable($date . ' 12:00:00'))->format('w'), ['0', '6'], true) ? 'weekend' : 'weekday';
 }
 
-function lesson_price(string $date, int $students, int $hours): int
+function lesson_price(string $date, int $students, int $hours, array $holidays = HOLIDAYS): int
 {
-    return LESSON_PRICES[$students][$hours] + (day_kind($date) === 'weekday' ? 0 : WEEKEND_SURCHARGE * $students);
+    return LESSON_PRICES[$students][$hours] + (day_kind($date, $holidays) === 'weekday' ? 0 : WEEKEND_SURCHARGE * $students);
 }
 
 function end_time(string $start, int $hours): string
@@ -95,7 +95,7 @@ function is_start_allowed(string $start, int $hours): bool
  *
  * @return array{date: string, startTime: string, hours: int, students: int, studentKids: bool, studentAdults: bool, discipline: string, experience: string, liftHours: int, equipment: int, clothing: int, helmet: int, inquiry: string, name: string, phone: string, email: string, lessonPrice: int}
  */
-function validate_reservation(array $input, ?array $current = null): array
+function validate_reservation(array $input, ?array $current = null, array $holidays = HOLIDAYS): array
 {
     $keep = static fn (string $key, string $column): mixed => array_key_exists($key, $input) || $current === null ? ($input[$key] ?? null) : $current[$column];
 
@@ -124,8 +124,9 @@ function validate_reservation(array $input, ?array $current = null): array
         }
     }
     $liftHours = $input['liftHours'] ?? null;
-    if (!in_array($liftHours, LIFT_HOURS, true)) {
-        throw new ApiError(422, '리프트권은 필요 없음 또는 2, 3, 4시간권 중에서 선택해 주세요.');
+    $legacyLiftUnchanged = $current !== null && (int) $current['lift_hours'] === 2 && $liftHours === 2;
+    if (!in_array($liftHours, LIFT_HOURS, true) && !$legacyLiftUnchanged) {
+        throw new ApiError(422, '리프트권은 필요 없음 또는 3, 4시간권 중에서 선택해 주세요.');
     }
     $equipment = $input['equipment'] ?? null;
     if (!in_array($equipment, EQUIPMENT_COUNTS, true)) {
@@ -198,7 +199,7 @@ function validate_reservation(array $input, ?array $current = null): array
         // A price already quoted does not change when only other fields are edited.
         'lessonPrice' => $current !== null && $current['lesson_date'] === $date && (int) $current['students'] === $students && (int) $current['hours'] === $hours
             ? (int) $current['lesson_price']
-            : lesson_price($date, $students, $hours),
+            : lesson_price($date, $students, $hours, $holidays),
     ];
 }
 

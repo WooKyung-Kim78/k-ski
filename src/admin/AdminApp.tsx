@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { FormEvent, ReactNode } from 'react'
 import { Form, InputGroup } from 'react-bootstrap'
 import 'bootstrap/dist/css/bootstrap.min.css'
-import { ApiError, clothingCounts, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, formatDate, formatPhone, helmetCounts, INQUIRY_MAX, lessonHours, lessonPrice, liftHourOptions, localDate, money, reservationStatuses, SEASON_END, SEASON_START, startTimes, statusLabels, studentCounts } from '../booking'
-import type { Discipline, Experience, ItemCount, LessonHours, LiftHours, ReservationStatus, StudentCount } from '../booking'
+import { ApiError, clothingCounts, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, formatDate, formatPhone, helmetCounts, holidays as officialHolidays, INQUIRY_MAX, lessonHours, lessonPrice, liftHourOptions, localDate, money, reservationStatuses, SEASON_END, SEASON_START, startTimes, statusLabels, studentCounts } from '../booking'
+import type { Discipline, Experience, ItemCount, LessonHours, ReservationStatus, StoredLiftHours, StudentCount } from '../booking'
 import { assignReservation, changePassword, createInstructor, fetchAdminState, saveNotifySettings, sendTestNotification, setupAdmin, staffLogin, staffLogout, updateInstructor, updateReservation } from './adminApi'
-import type { AdminState, NotifySettings, ReservationEdit, SmtpSecure, StaffAccount, StaffReservation } from './adminApi'
+import type { AdminState, CustomHoliday, NotifySettings, ReservationEdit, SmtpSecure, StaffAccount, StaffReservation } from './adminApi'
 import './admin.css'
 
 type Run = (task: () => Promise<AdminState>) => Promise<boolean>
@@ -110,7 +110,7 @@ function PasswordForm({ run }: { run: Run }) {
 }
 
 const students = (item: StaffReservation) => [item.studentKids && '유아/초등생', item.studentAdults && '중/고등/성인'].filter(Boolean).join('·') || '-'
-const summary = (item: StaffReservation) => `${item.students}명(${students(item)}) · ${item.hours}시간 · ${item.discipline ? disciplines[item.discipline] : '종목 -'} · ${item.experience ? experiences[item.experience] : '경험 -'} · 리프트 ${item.liftHours === 0 ? '필요 없음' : `${item.liftHours}시간권`} · 장비 ${item.equipment} · 의류 ${item.clothing} · 헬멧 ${item.helmet}`
+const summary = (item: StaffReservation) => `${item.students}명(${students(item)}) · ${item.hours}시간 · ${item.discipline ? disciplines[item.discipline] : '종목 -'} · ${item.experience ? experiences[item.experience] : '경험 -'} · 리프트 ${item.liftHours === 0 ? '필요 없음' : item.liftHours === 2 ? '기존 기록' : `${item.liftHours}시간권`} · 장비 ${item.equipment} · 의류 ${item.clothing} · 헬멧 ${item.helmet}`
 
 function Select<T extends number | string>({ value, options, onChange, label, text }: { value: T; options: readonly T[]; onChange: (value: T) => void; label: string; text?: (value: T) => string }) {
   return <Field label={label}>
@@ -191,7 +191,7 @@ function InstructorPicker({ instructors, all, item, date, startTime, hours, valu
   </div>
 }
 
-function Editor({ item, instructors, all, run, onClose }: { item: StaffReservation; instructors: StaffAccount[]; all: StaffReservation[]; run: Run; onClose?: () => void }) {
+function Editor({ item, instructors, all, holidayCalendar, run, onClose }: { item: StaffReservation; instructors: StaffAccount[]; all: StaffReservation[]; holidayCalendar: Record<string, string>; run: Run; onClose?: () => void }) {
   const [date, setDate] = useState(item.date)
   const [startTime, setStartTime] = useState(item.startTime)
   const [hours, setHours] = useState<LessonHours>(item.hours)
@@ -200,7 +200,7 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
   const [adults, setAdults] = useState(item.studentAdults)
   const [discipline, setDiscipline] = useState<Discipline | ''>(item.discipline)
   const [experience, setExperience] = useState<Experience | ''>(item.experience)
-  const [liftHours, setLiftHours] = useState<LiftHours>(item.liftHours)
+  const [liftHours, setLiftHours] = useState<StoredLiftHours>(item.liftHours)
   const [equipment, setEquipment] = useState<ItemCount>(item.equipment)
   const [clothing, setClothing] = useState<ItemCount>(item.clothing)
   const [helmet, setHelmet] = useState<ItemCount>(item.helmet)
@@ -223,7 +223,7 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
 
   // Mirrors the server: a price that was already quoted stays as it is until the date, headcount or length changes.
   const priceUnchanged = item.lessonPrice !== undefined && date === item.date && students === item.students && hours === item.hours
-  const lessonFee = priceUnchanged ? item.lessonPrice ?? 0 : /^\d{4}-\d{2}-\d{2}$/.test(date) ? lessonPrice(date, students, hours) : 0
+  const lessonFee = priceUnchanged ? item.lessonPrice ?? 0 : /^\d{4}-\d{2}-\d{2}$/.test(date) ? lessonPrice(date, students, hours, holidayCalendar) : 0
   const total = lessonFee + amountOf(lift) + amountOf(equipmentFee) + amountOf(clothingFee) - amountOf(discount)
   const paid = amountOf(deposit) + amountOf(balance)
 
@@ -241,7 +241,7 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
 
   return <form className="ad-editor" onSubmit={save}>
     <div className="ad-grid ad-a-lesson">
-      <Field label="수강 일자" hint={/^\d{4}-\d{2}-\d{2}$/.test(date) ? dayKindLabel(date) : undefined}><Form.Control size="sm" type="date" value={date} min={SEASON_START} max={SEASON_END} onChange={event => setDate(event.target.value)} required /></Field>
+      <Field label="수강 일자" hint={/^\d{4}-\d{2}-\d{2}$/.test(date) ? dayKindLabel(date, holidayCalendar) : undefined}><Form.Control size="sm" type="date" value={date} min={SEASON_START} max={SEASON_END} onChange={event => setDate(event.target.value)} required /></Field>
       <Select label="시작 시간" value={startTime} options={startTimes.some(time => time === startTime) ? startTimes : [startTime, ...startTimes]} onChange={setStartTime} />
       <Select label="강습 시간" value={hours} options={lessonHours} onChange={setHours} text={value => `${value}시간`} />
       <Select label="수강 인원" value={students} options={studentCounts} onChange={setStudents} text={value => `${value}명`} />
@@ -253,7 +253,15 @@ function Editor({ item, instructors, all, run, onClose }: { item: StaffReservati
           <Form.Check id={`adults-${item.id}`} type="checkbox" label="중/고등/성인" checked={adults} onChange={event => setAdults(event.target.checked)} />
         </div>
       </Field>
-      <Select label="리프트권" value={liftHours} options={liftHourOptions} onChange={setLiftHours} text={value => value === 0 ? '필요 없음' : `${value}시간권`} />
+      <Field label="리프트권">
+        <Form.Select size="sm" value={liftHours} onChange={event => {
+          const value = Number(event.target.value)
+          if (value === 0 || value === 3 || value === 4) setLiftHours(value)
+        }}>
+          {liftHours === 2 && <option value={2} disabled>기존 기록 (선택 불가)</option>}
+          {liftHourOptions.map(value => <option key={value} value={value}>{value === 0 ? '필요 없음' : `${value}시간권`}</option>)}
+        </Form.Select>
+      </Field>
       <Select label="장비" value={equipment} options={equipmentCounts} onChange={setEquipment} />
       <Select label="의류" value={clothing} options={clothingCounts} onChange={setClothing} />
       <Select label="헬멧" value={helmet} options={helmetCounts} onChange={setHelmet} />
@@ -311,6 +319,7 @@ interface ListContext {
   isAdmin: boolean
   instructors: StaffAccount[]
   all: StaffReservation[]
+  holidayCalendar: Record<string, string>
   run: Run
   // On wide screens the list sits on the left and the selected reservation's details on the right.
   split: boolean
@@ -357,7 +366,7 @@ function ReservationItem({ item, ctx }: { item: StaffReservation; ctx: ListConte
       {isAdmin && <button type="button" className="ad-btn small" onClick={() => setEditing(open => !open)}>{editing ? '닫기' : '수정 · 전달'}</button>}
     </header>
     <ReservationInfo item={item} isAdmin={isAdmin} />
-    {editing && <Editor item={item} instructors={instructors} all={ctx.all} run={run} onClose={() => setEditing(false)} />}
+    {editing && <Editor item={item} instructors={instructors} all={ctx.all} holidayCalendar={ctx.holidayCalendar} run={run} onClose={() => setEditing(false)} />}
   </article>
 }
 
@@ -392,7 +401,7 @@ function ReservationDetail({ item, ctx }: { item: StaffReservation; ctx: ListCon
       // The form below already shows every field, so only the contact line is repeated here.
       ? <p className="ad-who"><a href={`tel:${item.phone}`}>{formatPhone(item.phone)}</a>{item.email && <> · <a href={`mailto:${item.email}`}>{item.email}</a></>}{item.staffName && <> · 담당 <b>{item.staffName}</b> (전달 {item.deliveredAt?.slice(0, 16)})</>}</p>
       : <ReservationInfo item={item} isAdmin={false} />}
-    {ctx.isAdmin && <Editor key={item.id} item={item} instructors={ctx.instructors} all={ctx.all} run={ctx.run} />}
+    {ctx.isAdmin && <Editor key={item.id} item={item} instructors={ctx.instructors} all={ctx.all} holidayCalendar={ctx.holidayCalendar} run={ctx.run} />}
   </article>
 }
 
@@ -484,7 +493,9 @@ function ReservationsPanel({ state, isAdmin, run, initialId }: { state: AdminSta
   const split = useWideScreen()
   const [selectedId, setSelectedId] = useState<string | null>(initialId ?? null)
   const selected = state.reservations.find(item => item.id === selectedId) ?? (view === 'list' ? visible[0] : undefined)
-  const ctx: ListContext = { isAdmin, instructors, all: state.reservations, run, split, selectedId: selected?.id ?? null, onSelect: setSelectedId }
+  const holidayCalendar = { ...officialHolidays }
+  for (const holiday of state.settings?.customHolidays ?? []) holidayCalendar[holiday.date] = holiday.name
+  const ctx: ListContext = { isAdmin, instructors, all: state.reservations, holidayCalendar, run, split, selectedId: selected?.id ?? null, onSelect: setSelectedId }
 
   const body = view === 'calendar'
     ? <CalendarView reservations={matching} ctx={ctx} />
@@ -663,6 +674,10 @@ function NotifyPanel({ settings, run }: { settings: NotifySettings; run: Run }) 
   const [sheetEnabled, setSheetEnabled] = useState(settings.sheetEnabled)
   const [sheetUrl, setSheetUrl] = useState(settings.sheetUrl)
   const [sheetSecret, setSheetSecret] = useState('')
+  const [customHolidays, setCustomHolidays] = useState(settings.customHolidays)
+  const [holidayDate, setHolidayDate] = useState('')
+  const [holidayName, setHolidayName] = useState('')
+  const [holidayError, setHolidayError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -670,17 +685,36 @@ function NotifyPanel({ settings, run }: { settings: NotifySettings; run: Run }) 
     setEmailEnabled(settings.emailEnabled); setEmailTo(settings.emailTo)
     setSmtpHost(settings.smtpHost); setSmtpPort(String(settings.smtpPort)); setSmtpSecure(settings.smtpSecure); setSmtpUser(settings.smtpUser)
     setSheetEnabled(settings.sheetEnabled); setSheetUrl(settings.sheetUrl)
-  }, [settings.emailEnabled, settings.emailTo, settings.smtpHost, settings.smtpPort, settings.smtpSecure, settings.smtpUser, settings.sheetEnabled, settings.sheetUrl])
+    setCustomHolidays(settings.customHolidays)
+  }, [settings.emailEnabled, settings.emailTo, settings.smtpHost, settings.smtpPort, settings.smtpSecure, settings.smtpUser, settings.sheetEnabled, settings.sheetUrl, settings.customHolidays])
 
+  const sortHolidays = (items: CustomHoliday[]) => [...items].sort((a, b) => a.date.localeCompare(b.date))
   const dirty = emailEnabled !== settings.emailEnabled || emailTo.trim() !== settings.emailTo
     || smtpHost.trim() !== settings.smtpHost || smtpPort.trim() !== String(settings.smtpPort) || smtpSecure !== settings.smtpSecure || smtpUser.trim() !== settings.smtpUser || smtpPassword !== ''
     || sheetEnabled !== settings.sheetEnabled || sheetUrl.trim() !== settings.sheetUrl || sheetSecret !== ''
+    || JSON.stringify(sortHolidays(customHolidays)) !== JSON.stringify(sortHolidays(settings.customHolidays))
+
+  function addHoliday() {
+    const name = holidayName.trim()
+    setHolidayError('')
+    if (!holidayDate || !name) {
+      setHolidayError('공휴일 날짜와 이름을 입력해 주세요.')
+      return
+    }
+    if (customHolidays.some(holiday => holiday.date === holidayDate)) {
+      setHolidayError('이미 추가한 날짜입니다.')
+      return
+    }
+    setCustomHolidays(sortHolidays([...customHolidays, { date: holidayDate, name }]))
+    setHolidayDate('')
+    setHolidayName('')
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()
     setMessage('')
     setBusy(true)
-    const saved = await run(() => saveNotifySettings({ emailEnabled, emailTo, smtpHost, smtpPort: Number(smtpPort), smtpSecure, smtpUser, smtpPassword, sheetEnabled, sheetUrl, sheetSecret }))
+    const saved = await run(() => saveNotifySettings({ emailEnabled, emailTo, smtpHost, smtpPort: Number(smtpPort), smtpSecure, smtpUser, smtpPassword, sheetEnabled, sheetUrl, sheetSecret, customHolidays }))
     setBusy(false)
     if (saved) { setSheetSecret(''); setSmtpPassword(''); setMessage('저장했습니다.') }
   }
@@ -699,6 +733,22 @@ function NotifyPanel({ settings, run }: { settings: NotifySettings; run: Run }) 
 
   return <form className="ad-notify" onSubmit={save}>
     <p className="ad-muted">새 견적 신청이 들어오면 아래에서 켠 방법으로 내용을 전달합니다. 전달에 실패해도 고객의 신청은 그대로 접수됩니다.</p>
+    <fieldset>
+      <legend>추가 공휴일</legend>
+      <p className="ad-muted">26/27 시즌 날짜를 추가하면 해당 날짜를 공휴일로 표시하고 강습비에 주말·공휴일 추가 요금을 적용합니다. 아래 목록은 "설정 저장"을 눌러야 반영됩니다.</p>
+      <div className="ad-grid">
+        <Field label="날짜"><Form.Control type="date" min={SEASON_START} max={SEASON_END} value={holidayDate} onChange={event => setHolidayDate(event.target.value)} /></Field>
+        <Field label="공휴일 이름"><Form.Control value={holidayName} onChange={event => setHolidayName(event.target.value)} maxLength={40} placeholder="예: 임시공휴일" /></Field>
+        <button type="button" className="ad-btn small" onClick={addHoliday}>추가</button>
+      </div>
+      {holidayError && <p role="alert" className="ad-error">{holidayError}</p>}
+      {customHolidays.length > 0
+        ? <ul className="ad-holiday-list">{customHolidays.map(holiday => <li key={holiday.date}>
+          <span>{holiday.date} · {holiday.name}</span>
+          <button type="button" className="ad-btn small" onClick={() => setCustomHolidays(current => current.filter(item => item.date !== holiday.date))}>삭제</button>
+        </li>)}</ul>
+        : <p className="ad-muted">추가한 공휴일이 없습니다.</p>}
+    </fieldset>
     <fieldset>
       <legend>메일로 받기</legend>
       <Form.Check id="email-enabled" type="switch" label="새 신청을 메일로 보내기" checked={emailEnabled} onChange={event => setEmailEnabled(event.target.checked)} />
