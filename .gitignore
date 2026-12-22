@@ -1,5 +1,9 @@
 node_modules/
 dist/
+dist-ssr/
 *.tsbuildinfo
 .DS_Store
 *.local
+public/api/_lib/config.php
+db/*.sqlite
+db/notify-out/
