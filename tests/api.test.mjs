@@ -99,6 +99,13 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
     assert.equal(Object.keys(item).some(key => /email|password|adminNote|amount|deposit|fee/i.test(key)), false)
   })
 
+  test('a six-hour lift ticket can be requested', async () => {
+    const created = await quote(client(), { liftHours: 6 })
+    assert.equal(created.status, 200, JSON.stringify(created.body))
+    assert.equal(created.body.reservation.liftHours, 6)
+    assert.equal(isLessonFields(created.body.reservation), true)
+  })
+
   test('weekends and public holidays cost 10,000 won more per student', async () => {
     const cases = [
       [{ date: '2027-01-16', name: '토요일' }, 220000],
@@ -274,7 +281,7 @@ describe('PHP API', { skip: !phpAvailable && 'php is not installed' }, () => {
       const current = state.reservations.find(item => item.id === reservationId)
       const edit = {
         id: reservationId, date: '2027-01-12', startTime: '13:00', hours: 3, students: 3, studentKids: false, studentAdults: true, discipline: 'board', experience: 'advanced',
-        liftHours: 0, equipment: 2, clothing: 1, helmet: 1, inquiry: '수정한 문의', name: '김스키(수정)', phone: '010-9999-8888', status: 'confirmed', adminNote: '  주차장에서 만나기  ',
+        liftHours: 6, equipment: 2, clothing: 1, helmet: 1, inquiry: '수정한 문의', name: '김스키(수정)', phone: '010-9999-8888', status: 'confirmed', adminNote: '  주차장에서 만나기  ',
       }
       const saved = await staffCall(admin, 'update_reservation', edit)
       assert.equal(saved.status, 200, JSON.stringify(saved.body))

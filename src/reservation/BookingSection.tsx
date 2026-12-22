@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import { allowedStarts, ApiError, clothingCounts, dayKind, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, fetchHolidayCalendar, formatDate, helmetCounts, holidays, INQUIRY_MAX, isStartAllowed, lessonHours, lessonPrices, liftHourOptions, minimumDate, money, NIGHT_START, SEASON_END, startTimes, studentCounts, submitQuote, surcharge, WEEKEND_SURCHARGE } from '../booking'
 import type { Discipline, Experience, ItemCount, LessonHours, LiftHours, Reservation, StartTime, StudentCount } from '../booking'
 import './reservation.css'
@@ -11,7 +11,7 @@ function messageOf(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback
 }
 
-function Choice<T extends string | number>({ legend, hint, name, options, value, onChange, label }: {
+function Choice<T extends string | number>({ legend, hint, name, options, value, onChange, label, cols }: {
   legend: string
   hint?: string
   name: string
@@ -19,10 +19,12 @@ function Choice<T extends string | number>({ legend, hint, name, options, value,
   value: T | null
   onChange: (value: T) => void
   label: (value: T) => string
+  // Number of equal columns on phones, so the choices line up instead of wrapping unevenly.
+  cols?: number
 }) {
   return <fieldset className="rv-field">
     <legend>{legend}{hint && <small>{hint}</small>}</legend>
-    <div className="rv-pills">{options.map(option => <label key={option} className="rv-pill">
+    <div className={`rv-pills${cols ? ' cols' : ''}`} style={cols ? { '--cols': cols } as CSSProperties : undefined}>{options.map(option => <label key={option} className="rv-pill">
       <input type="radio" name={name} checked={value === option} onChange={() => onChange(option)} />
       <span>{label(option)}</span>
     </label>)}</div>
@@ -33,9 +35,9 @@ function Notice({ children, tone = 'error' }: { children: ReactNode; tone?: 'err
   return <p role={tone === 'error' ? 'alert' : 'status'} className={`rv-notice ${tone}`}>{children}</p>
 }
 
-const countLabel = (count: number) => count === 0 ? '필요 없음' : `${count}개`
+const countLabel = (count: number) => count === 0 ? '없음' : `${count}개`
 
-export function BookingSection() {
+export function BookingSection({ standalone = false }: { standalone?: boolean }) {
   const [date, setDate] = useState(minimumDate())
   const [students, setStudents] = useState<StudentCount>(1)
   const [hours, setHours] = useState<LessonHours>(2)
@@ -80,25 +82,30 @@ export function BookingSection() {
     setStartTime(current => current !== null && isStartAllowed(current, next) ? current : null)
   }
 
-  function validate() {
-    if (!dateValid) return '수강 일자를 선택해 주세요.'
-    if (startTime === null) return '강습 시작 시간을 선택해 주세요.'
-    if (!kids && !adults) return '강습생(유아/초등생, 중/고등/성인)을 선택해 주세요.'
-    if (discipline === null) return '종목(스키강습·보드강습)을 선택해 주세요.'
-    if (experience === null) return '경험(입문·초급·중상급)을 선택해 주세요.'
-    if (liftHours === null) return '리프트권을 선택해 주세요. 필요 없으면 ‘필요 없음’을 선택해 주세요.'
-    if (!name.trim()) return '이름을 입력해 주세요.'
-    if (!phonePattern.test(phone.replace(/\D/g, ''))) return '올바른 휴대폰 번호를 입력해 주세요.'
-    if (!emailPattern.test(email.trim())) return '올바른 이메일 주소를 입력해 주세요.'
-    if (!agreed) return '개인정보 수집·이용에 동의해 주세요.'
-    return ''
+  // `target` is the id of the section that holds the missing answer, so the page can scroll straight to it.
+  function validate(): { message: string; target: string } | null {
+    if (!dateValid) return { message: '수강 시작일을 선택해 주세요.', target: 'rv-date' }
+    if (startTime === null) return { message: '강습 시작 시간을 선택해 주세요.', target: 'rv-time' }
+    if (!kids && !adults) return { message: '강습생(유아/초등생, 중/고등/성인)을 선택해 주세요.', target: 'rv-students' }
+    if (discipline === null) return { message: '종목(스키강습·보드강습)을 선택해 주세요.', target: 'rv-students' }
+    if (experience === null) return { message: '경험(입문·초급·중상급)을 선택해 주세요.', target: 'rv-students' }
+    if (liftHours === null) return { message: '리프트권을 선택해 주세요. 필요 없으면 ‘필요 없음’을 선택해 주세요.', target: 'rv-lift' }
+    if (!name.trim()) return { message: '이름을 입력해 주세요.', target: 'rv-contact' }
+    if (!phonePattern.test(phone.replace(/\D/g, ''))) return { message: '올바른 휴대폰 번호를 입력해 주세요.', target: 'rv-contact' }
+    if (!emailPattern.test(email.trim())) return { message: '올바른 이메일 주소를 입력해 주세요.', target: 'rv-contact' }
+    if (!agreed) return { message: '개인정보 수집·이용에 동의해 주세요.', target: 'rv-contact' }
+    return null
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const problem = validate()
-    setFormError(problem)
-    if (problem || startTime === null || liftHours === null || discipline === null || experience === null) return
+    setFormError(problem?.message ?? '')
+    if (problem) {
+      document.getElementById(problem.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      return
+    }
+    if (startTime === null || liftHours === null || discipline === null || experience === null) return
     setSubmitting(true)
     try {
       const result = await submitQuote({
@@ -121,6 +128,8 @@ export function BookingSection() {
   const activeHolidayCalendar = holidayCalendar ?? holidays
   const extra = dateValid ? surcharge(date, students, activeHolidayCalendar) : 0
   const kind = dateValid ? dayKind(date, activeHolidayCalendar) : 'weekday'
+  // The consent box is checked by validate(), which scrolls to it, so the button never sits disabled without a reason.
+  const submitDisabled = submitting || seasonOver || holidayCalendar === null
 
   return <>
     <p className="rv-lead">날짜와 강습 내용을 골라 보내 주시면, 확인 후 최종 견적을 적어 주신 연락처로 문자로 안내해 드립니다. 예약금 입금 후 예약이 확정됩니다.</p>
@@ -132,15 +141,16 @@ export function BookingSection() {
       <button type="button" className="rv-link" onClick={() => setDone(null)}>닫기</button>
     </div>}
 
-    <form className="rv-layout" onSubmit={submit} noValidate>
+    <form id="quote-form" className={`rv-layout${standalone ? ' rv-standalone' : ''}`} onSubmit={submit} noValidate>
       <div className="rv-form">
-        <section className="rv-group">
-          <h3><span>1</span>수강 일자</h3>
+        <section className="rv-group" id="rv-date">
+          <h3><span>1</span>수강 시작일</h3>
           <label className="rv-field">
-            <span className="rv-label">수강 일자<small>26/27 시즌 · 3월 31일까지</small></span>
+            <span className="rv-label">수강 시작일<small>26/27 시즌 · 3월 31일까지</small></span>
             <input type="date" value={date} min={minimumDate()} max={SEASON_END} disabled={seasonOver} onChange={event => setDate(event.target.value)} required />
           </label>
-          {dateValid && <p className={`rv-daykind ${kind}`}>{formatDate(date)} · <b>{dayKindLabel(date, activeHolidayCalendar)}</b>{kind !== 'weekday' && <> · 1인당 {money(WEEKEND_SURCHARGE)}원이 추가됩니다</>}</p>}
+          {dateValid && <p className={`rv-daykind ${kind}`}>{formatDate(date)} · <b>{dayKindLabel(date, activeHolidayCalendar)}</b>{kind !== 'weekday' && <span className="rv-extra">1인당 {money(WEEKEND_SURCHARGE)}원이 추가됩니다</span>}</p>}
+          <p className="rv-hint rv-multiday"><b>여러 날 수강을 원하시나요?</b> 시작일만 선택하시고, 6번 항목의 ‘추가 문의사항’에 원하시는 날짜를 적어 주세요.</p>
           {holidayCalendar === null && <Notice>{holidayLoadError || '공휴일 정보를 불러오는 중입니다.'}</Notice>}
           {holidayCalendar === null && holidayLoadError && <button type="button" className="rv-link" onClick={() => {
             setHolidayLoadError('')
@@ -151,11 +161,11 @@ export function BookingSection() {
 
         <section className="rv-group">
           <h3><span>2</span>수강 인원 · 강습 시간</h3>
-          <Choice legend="수강 인원" hint="강사 1명이 최대 3명까지" name="students" options={studentCounts} value={students} onChange={setStudents} label={count => `${count}명`} />
-          <Choice legend="강습 시간" hint="시간에 따라 선택할 수 있는 시작 시간이 달라집니다" name="hours" options={lessonHours} value={hours} onChange={changeHours} label={count => `${count}시간`} />
+          <Choice legend="수강 인원" hint="강사 1명이 최대 3명까지" name="students" options={studentCounts} value={students} onChange={setStudents} label={count => `${count}명`} cols={3} />
+          <Choice legend="강습 시간" hint="시간에 따라 시작 시간이 달라집니다" name="hours" options={lessonHours} value={hours} onChange={changeHours} label={count => `${count}시간`} cols={3} />
         </section>
 
-        <section className="rv-group">
+        <section className="rv-group" id="rv-time">
           <h3><span>3</span>강습 시간표</h3>
           <fieldset className="rv-field">
             <legend>시작 시간<small>시간을 고르면 종료 시간이 함께 표시됩니다</small></legend>
@@ -166,42 +176,47 @@ export function BookingSection() {
                 <span><b>{time}{time === NIGHT_START && <em>야간</em>}</b><i>~ {endTime(time, hours)}</i>{!allowed && <small>선택 불가</small>}</span>
               </label>
             })}</div>
-            <p className="rv-hint">2시간: 모든 시간 · 3시간: 13:00, 18:30 · 4시간: 09:00, 11:00, 13:00, 15:00 (야간 불가) · 주간 슬로프는 17시에 마감합니다.</p>
+            <ul className="rv-hint rv-rules">
+              <li><b>2시간</b>모든 시간</li>
+              <li><b>3시간</b>13:00, 18:30</li>
+              <li><b>4시간</b>09:00, 11:00, 13:00, 15:00 (야간 불가)</li>
+              <li>주간 슬로프는 17시에 마감합니다.</li>
+            </ul>
           </fieldset>
         </section>
 
-        <section className="rv-group">
+        <section className="rv-group" id="rv-students">
           <h3><span>4</span>강습생 정보</h3>
           <fieldset className="rv-field">
-            <legend>강습생<small>아이와 어른이 함께 배우시면 둘 다 선택해 주세요.</small></legend>
-            <div className="rv-pills">
+            <legend>강습생<small>함께 배우시면 둘 다 선택해 주세요</small></legend>
+            <div className="rv-pills cols" style={{ '--cols': 2 } as CSSProperties}>
               <label className="rv-pill"><input type="checkbox" name="kids" checked={kids} onChange={event => setKids(event.target.checked)} /><span>유아/초등생</span></label>
               <label className="rv-pill"><input type="checkbox" name="adults" checked={adults} onChange={event => setAdults(event.target.checked)} /><span>중/고등/성인</span></label>
             </div>
           </fieldset>
-          <Choice legend="종목" name="discipline" options={Object.keys(disciplines) as Discipline[]} value={discipline} onChange={setDiscipline} label={key => disciplines[key]} />
-          <Choice legend="경험" name="experience" options={Object.keys(experiences) as Experience[]} value={experience} onChange={setExperience} label={key => experiences[key]} />
+          <Choice legend="종목" name="discipline" options={Object.keys(disciplines) as Discipline[]} value={discipline} onChange={setDiscipline} label={key => disciplines[key]} cols={2} />
+          <Choice legend="경험" name="experience" options={Object.keys(experiences) as Experience[]} value={experience} onChange={setExperience} label={key => experiences[key]} cols={1} />
         </section>
 
-        <section className="rv-group">
+        <section className="rv-group" id="rv-lift">
           <h3><span>5</span>리프트권 · 장비 · 의류 · 헬멧</h3>
-          <Choice legend="리프트권" hint="별도 요금 · 확인 후 안내" name="lift" options={liftHourOptions} value={liftHours} onChange={setLiftHours} label={count => count === 0 ? '필요 없음' : `${count}시간권`} />
-          <Choice legend="장비" hint="필요한 수량" name="equipment" options={equipmentCounts} value={equipment} onChange={setEquipment} label={countLabel} />
-          <Choice legend="의류" hint="필요한 수량" name="clothing" options={clothingCounts} value={clothing} onChange={setClothing} label={countLabel} />
-          <Choice legend="헬멧" hint="필요한 수량" name="helmet" options={helmetCounts} value={helmet} onChange={setHelmet} label={countLabel} />
+          <Choice legend="리프트권" hint="별도 요금 · 확인 후 안내" name="lift" options={liftHourOptions} value={liftHours} onChange={setLiftHours} label={count => count === 0 ? '필요 없음' : `${count}시간권`} cols={2} />
+          <Choice legend="장비" hint="필요한 수량" name="equipment" options={equipmentCounts} value={equipment} onChange={setEquipment} label={countLabel} cols={4} />
+          <Choice legend="의류" hint="필요한 수량" name="clothing" options={clothingCounts} value={clothing} onChange={setClothing} label={countLabel} cols={4} />
+          <Choice legend="헬멧" hint="필요한 수량" name="helmet" options={helmetCounts} value={helmet} onChange={setHelmet} label={countLabel} cols={4} />
         </section>
 
-        <section className="rv-group">
+        <section className="rv-group" id="rv-contact">
           <h3><span>6</span>신청자 정보</h3>
           <div className="rv-inputs">
             <label className="rv-field"><span className="rv-label">이름</span><input type="text" name="name" autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={30} required /></label>
-            <label className="rv-field"><span className="rv-label">연락처<small>견적을 문자로 보내 드립니다</small></span><input type="tel" name="phone" autoComplete="tel" inputMode="tel" placeholder="010-1234-5678" value={phone} onChange={event => setPhone(event.target.value)} maxLength={13} required /></label>
+            <label className="rv-field"><span className="rv-label">연락처<small>견적을 문자로 보내 드려요</small></span><input type="tel" name="phone" autoComplete="tel" inputMode="tel" placeholder="010-1234-5678" value={phone} onChange={event => setPhone(event.target.value)} maxLength={13} required /></label>
             <label className="rv-field"><span className="rv-label">이메일<small>견적 확인용</small></span><input type="email" name="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} required /></label>
-            <label className="rv-field rv-wide"><span className="rv-label">추가 문의사항<small>선택 · 자유롭게 적어 주세요</small></span><textarea name="inquiry" rows={4} value={inquiry} onChange={event => setInquiry(event.target.value)} maxLength={INQUIRY_MAX} /></label>
+            <label className="rv-field rv-wide"><span className="rv-label">추가 문의사항<small>여러 날 수강 희망 날짜도 적어 주세요</small></span><textarea name="inquiry" rows={4} placeholder="예) 1/16부터 2일 연속 수강 희망 (1/16, 1/17)" value={inquiry} onChange={event => setInquiry(event.target.value)} maxLength={INQUIRY_MAX} /></label>
           </div>
           <div className="rv-consent">
             <div className="rv-consent-row">
-              <label><input type="checkbox" name="privacy" checked={agreed} onChange={event => setAgreed(event.target.checked)} />개인정보 수집·이용에 동의합니다. (필수)</label>
+              <label><input type="checkbox" name="privacy" checked={agreed} onChange={event => setAgreed(event.target.checked)} />개인정보 수집·이용 동의 (필수)</label>
               <button type="button" className="rv-link" aria-expanded={privacyOpen} aria-controls="privacy-detail" onClick={() => setPrivacyOpen(open => !open)}>{privacyOpen ? '접기' : '자세히 보기'}</button>
             </div>
             {privacyOpen && <ul id="privacy-detail" className="rv-privacy">
@@ -217,7 +232,7 @@ export function BookingSection() {
       <aside className="rv-summary" aria-label="견적 신청 요약">
         <h3>견적 신청 요약</h3>
         <dl>
-          <div><dt>수강 일자</dt><dd>{dateValid ? `${formatDate(date)} (${dayKindLabel(date, activeHolidayCalendar)})` : '-'}</dd></div>
+          <div><dt>수강 시작일</dt><dd>{dateValid ? `${formatDate(date)} (${dayKindLabel(date, activeHolidayCalendar)})` : '-'}</dd></div>
           <div><dt>수강 인원</dt><dd>{students}명</dd></div>
           <div><dt>강습 시간</dt><dd>{hours}시간</dd></div>
           <div><dt>시작 시간</dt><dd>{startTime ? `${startTime} – ${endTime(startTime, hours)}` : '선택 전'}</dd></div>
@@ -233,8 +248,16 @@ export function BookingSection() {
         <p className="rv-price"><span>강습비</span><b>{money(basePrice + extra)}<small>원</small></b></p>
         <p className="rv-fine">패찰·보험 포함 팀 가격이며, 주말·공휴일은 1인당 {money(WEEKEND_SURCHARGE)}원이 추가됩니다. 리프트권·장비·의류·헬멧 요금은 확인 후 문자로 최종 견적과 함께 안내해 드립니다.</p>
         {formError && <Notice>{formError}</Notice>}
-        <button type="submit" className="btn btn-call" disabled={submitting || seasonOver || !agreed || holidayCalendar === null}>{submitting ? '신청 중...' : '견적 신청하기'}</button>
+        <button type="submit" className="btn btn-call rv-submit" disabled={submitDisabled}>{submitting ? '신청 중...' : '견적 신청하기'}</button>
       </aside>
     </form>
+
+    {standalone && <div className="rv-bar">
+      {formError && <Notice>{formError}</Notice>}
+      <div className="rv-bar-row">
+        <p className="rv-bar-price"><span>예상 강습비</span><b>{money(basePrice + extra)}<small>원</small></b></p>
+        <button type="submit" form="quote-form" className="btn btn-call" disabled={submitDisabled}>{submitting ? '신청 중...' : '견적 신청하기'}</button>
+      </div>
+    </div>}
   </>
 }

@@ -34,6 +34,9 @@ h2{font-size:clamp(28px,3.6vw,40px)}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:0 26px;border-radius:12px;font-family:var(--body);font-weight:700;font-size:17px;text-decoration:none;border:0;cursor:pointer}
 .btn-call{gap:10px;background:var(--pink);color:#fff}
 .btn-call:hover{background:#C9126F}
+.btn-quote{background:var(--pink);color:#fff}
+.btn-quote:hover{background:#C9126F}
+.m-br{display:none}
 .btn-naver{gap:10px;background:#03C75A;color:#fff;font-weight:800}
 .btn-naver:hover{background:#02B350}
 .btn-naver svg{width:16px;height:16px;flex:none}
@@ -198,6 +201,32 @@ h2{font-size:clamp(28px,3.6vw,40px)}
   .pcard dd{font-size:24px}
   .timetable{padding:18px}
   .timetable li{font-size:21px}
-  .callbar{left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
-  .callbar .btn{width:100%;box-shadow:none}
+  .hero .cert{align-self:flex-start;font-size:14px;letter-spacing:-.03em;padding:7px 12px}
+  .hero .cert .m-br{display:inline}
+  .hero .season{font-size:min(15px,3.8vw);letter-spacing:-.02em;white-space:nowrap}
+  .hero h1{font-size:5.6vw;letter-spacing:-.03em;white-space:nowrap}
+  .hero .sub{font-size:min(16px,4.1vw);letter-spacing:-.03em;white-space:nowrap}
+  .intro p:first-child{font-size:clamp(18px,5.4vw,22px);letter-spacing:-.03em}
+  .intro p,.flow p,.notes li,.refund li,.meet p,.contact-card .lead,.timetable p,.shot figcaption span,.quote-cta p,.price-top p{text-wrap:balance;letter-spacing:-.02em}
+  .intro p{font-size:16px}
+  .flow p,.refund li,.timetable p,.notes li{font-size:15px}
+  .flow .no{grid-row:auto;align-self:center}
+  .flow h3{margin:0;align-self:center}
+  .flow p{grid-column:1/-1;margin-top:8px}
+  .meet p{font-size:16px}
+  .contact-card .phone{font-size:7.6vw;white-space:nowrap}
+  .address{font-size:clamp(19px,5.4vw,24px);letter-spacing:-.03em;text-wrap:balance}
+  .sketch-grid{grid-template-columns:1fr;row-gap:22px}
+  .shot.wide,.shot.m-wide{grid-column:auto}
+  .shot .ph,.shot.wide .ph,.shot.m-wide .ph{aspect-ratio:4/3;height:auto}
+  .shot figcaption b{font-size:17px;letter-spacing:-.02em}
+  .shot figcaption span{font-size:15px}
+  .callbar{left:0;right:0;bottom:0;display:flex;gap:10px;background:#fff;border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .callbar .btn{flex:1;min-width:0;padding:0 10px;white-space:nowrap;box-shadow:none}
+  .callbar .btn-quote{flex:1.4}
+  .callbar .btn-call{background:var(--ink)}
+  .quote-cta{margin-top:20px;display:grid;gap:12px;padding:22px 18px;border-radius:18px;background:#fff;box-shadow:0 0 0 1px var(--line) inset}
+  .quote-cta p{margin:0;font-size:16px;line-height:1.6;color:var(--muted)}
+  .quote-cta .btn{width:100%;min-height:58px;font-size:18px}
+  .quote-cta small{font-size:13px;letter-spacing:-.02em;color:var(--muted);text-align:center}
 }

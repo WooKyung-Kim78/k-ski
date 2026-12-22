@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { money } from './booking'
 import { BookingSection } from './reservation/BookingSection'
 import { contact, durations, flowSteps, intro, location, naverPlaceHref, priceCards, priceNotes, refundPolicy, sketches, smsHref, telHref, timetable, videoId } from './school'
+import { useHydrated, useIsMobile } from './useIsMobile'
 
-const navItems = [
+const quoteHref = '#/quote'
+
+const navItems: readonly { href: string; label: string; quote?: boolean }[] = [
   { href: '#home', label: '홈' },
   { href: '#prices', label: '강습·요금' },
-  { href: '#booking', label: '견적 신청' },
+  { href: '#booking', label: '견적 신청', quote: true },
   { href: '#location', label: '오시는 길' },
   { href: '#contact', label: '문의' },
 ]
@@ -43,7 +46,12 @@ function CopyButton({ value }: { value: string }) {
 
 function App() {
   const [mapNote, setMapNote] = useState('')
+  const isMobile = useIsMobile()
+  // The quote form depends on today's date, so it is left out of the pre-rendered HTML and added once the page is live.
+  const hydrated = useHydrated()
   const mapQuery = encodeURIComponent(location.address)
+  // On phones the quote form is its own page in a new tab, so the long form never buries the rest of the site.
+  const quoteLink = { href: quoteHref, target: '_blank', rel: 'noopener noreferrer' } as const
 
   // The Tmap app only exists on phones, so desktop clicks show a hint instead.
   function openTmap(event: React.MouseEvent<HTMLAnchorElement>) {
@@ -56,8 +64,10 @@ function App() {
   return <>
     <header className="site-header">
       <div className="wrap nav">
-        <a className="brand" href="#home" aria-label="더케이 스키스쿨 맨 위로"><Logo />더케이 스키스쿨</a>
-        <nav className="menu" aria-label="주 메뉴">{navItems.map(item => <a key={item.href} href={item.href}>{item.label}</a>)}</nav>
+        <a className="brand" href="#home" aria-label="더케이스키스쿨 맨 위로"><Logo />더케이스키스쿨</a>
+        <nav className="menu" aria-label="주 메뉴">{navItems.map(item => item.quote && isMobile
+          ? <a key={item.label} {...quoteLink}>{item.label}</a>
+          : <a key={item.label} href={item.href}>{item.label}</a>)}</nav>
       </div>
     </header>
 
@@ -66,7 +76,7 @@ function App() {
         <div className="hero-text">
           <p className="season">엘리시안 강촌 스키강습 · SINCE 2009</p>
           <h1>우리 아이의 첫 스키,<br />믿고 맡길 수 있어야 합니다.</h1>
-          <p className="cert">대한스키지도자연맹 · 대한스키협회 공인 자격 강사진</p>
+          <p className="cert">대한스키지도자연맹 · 대한스키협회<br className="m-br" /> 공인 자격 강사진</p>
           <p className="sub"><b>THE K SKISCHOOL</b><br />스키가 즐거워지는 첫 시간을 만들어 드립니다.</p>
           <div className="ctas">
             <a className="btn btn-naver" href={naverPlaceHref} target="_blank" rel="noopener noreferrer"><NaverIcon />네이버 플레이스</a>
@@ -78,7 +88,7 @@ function App() {
         </div>
       </section>
 
-      <section className="intro" aria-label="더케이 스키스쿨 소개">
+      <section className="intro" aria-label="더케이스키스쿨 소개">
         <div className="wrap">
           <p>{intro.lead}</p>
           {intro.paragraphs.map(text => <p key={text}>{text}</p>)}
@@ -97,7 +107,7 @@ function App() {
         <div className="wrap">
           <h2>강습 영상</h2>
           <div className="video">
-            <iframe src={`https://www.youtube-nocookie.com/embed/${videoId}?rel=0&autoplay=1&mute=1&loop=1&playlist=${videoId}&playsinline=1`} referrerPolicy="strict-origin-when-cross-origin" title="더케이 스키스쿨 강습 영상" loading="lazy" allow="autoplay; accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />
+            <iframe src={`https://www.youtube-nocookie.com/embed/${videoId}?rel=0&autoplay=1&mute=1&loop=1&playlist=${videoId}&playsinline=1`} referrerPolicy="strict-origin-when-cross-origin" title="더케이스키스쿨 강습 영상" loading="lazy" allow="autoplay; accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />
           </div>
         </div>
       </section>
@@ -138,7 +148,15 @@ function App() {
       <section className="section" id="booking">
         <div className="wrap">
           <h2>실시간 견적 신청</h2>
-          <BookingSection />
+          {!hydrated
+            ? <p className="rv-lead">날짜와 강습 내용을 골라 보내 주시면, 확인 후 최종 견적을 문자로 안내해 드립니다. 예약금 입금 후 예약이 확정됩니다.</p>
+            : isMobile
+            ? <div className="quote-cta">
+              <p>날짜와 인원만 고르면 끝! 확인 후 최종 견적을 문자로 안내해 드립니다.</p>
+              <a className="btn btn-call" {...quoteLink}>견적 신청하기</a>
+              <small>새 탭에서 열려요 · 총 비용과 신청 버튼이 화면 아래에 고정됩니다</small>
+            </div>
+            : <BookingSection />}
           <div className="book-grid">
             <div className="contact-card">
               <p className="lead">전화 또는 문자로도 문의해 주시면 자세하고 빠르게 안내가 가능합니다.</p>
@@ -192,7 +210,10 @@ function App() {
       </div>
     </footer>
 
-    <div className="callbar"><a className="btn btn-call" href={telHref}><PhoneIcon />전화 문의</a></div>
+    <div className="callbar">
+      {isMobile && <a className="btn btn-quote" {...quoteLink}>견적 신청</a>}
+      <a className="btn btn-call" href={telHref}><PhoneIcon />전화 문의</a>
+    </div>
   </>
 }
 

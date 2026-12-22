@@ -14,7 +14,7 @@ const ALLOWED_STARTS = [
     4 => ['09:00', '11:00', '13:00', '15:00'],
 ];
 // 0 means no lift ticket is needed.
-const LIFT_HOURS = [0, 3, 4];
+const LIFT_HOURS = [0, 3, 4, 6];
 const EQUIPMENT_COUNTS = [0, 1, 2, 3];
 const CLOTHING_COUNTS = [0, 1, 2, 3];
 const HELMET_COUNTS = [0, 1, 2, 3];
@@ -126,7 +126,7 @@ function validate_reservation(array $input, ?array $current = null, array $holid
     $liftHours = $input['liftHours'] ?? null;
     $legacyLiftUnchanged = $current !== null && (int) $current['lift_hours'] === 2 && $liftHours === 2;
     if (!in_array($liftHours, LIFT_HOURS, true) && !$legacyLiftUnchanged) {
-        throw new ApiError(422, '리프트권은 필요 없음 또는 3, 4시간권 중에서 선택해 주세요.');
+        throw new ApiError(422, '리프트권은 필요 없음 또는 3, 4, 6시간권 중에서 선택해 주세요.');
     }
     $equipment = $input['equipment'] ?? null;
     if (!in_array($equipment, EQUIPMENT_COUNTS, true)) {

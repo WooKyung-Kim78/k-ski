@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { FormEvent, ReactNode } from 'react'
 import { Form, InputGroup } from 'react-bootstrap'
 import 'bootstrap/dist/css/bootstrap.min.css'
-import { ApiError, clothingCounts, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, formatDate, formatPhone, helmetCounts, holidays as officialHolidays, INQUIRY_MAX, lessonHours, lessonPrice, liftHourOptions, localDate, money, reservationStatuses, SEASON_END, SEASON_START, startTimes, statusLabels, studentCounts } from '../booking'
+import { ApiError, clothingCounts, dayKindLabel, disciplines, endTime, equipmentCounts, experiences, formatDate, formatPhone, helmetCounts, holidays as officialHolidays, INQUIRY_MAX, isLiftHours, lessonHours, lessonPrice, liftHourOptions, localDate, money, reservationStatuses, SEASON_END, SEASON_START, startTimes, statusLabels, studentCounts } from '../booking'
 import type { Discipline, Experience, ItemCount, LessonHours, ReservationStatus, StoredLiftHours, StudentCount } from '../booking'
 import { assignReservation, changePassword, createInstructor, fetchAdminState, saveNotifySettings, sendTestNotification, setupAdmin, staffLogin, staffLogout, updateInstructor, updateReservation } from './adminApi'
 import type { AdminState, CustomHoliday, NotifySettings, ReservationEdit, SmtpSecure, StaffAccount, StaffReservation } from './adminApi'
@@ -25,7 +25,7 @@ function Field({ label, hint, className, children }: { label: ReactNode; hint?: 
 function Shell({ title, children, actions, nav }: { title: string; children: ReactNode; actions?: ReactNode; nav?: ReactNode }) {
   return <div className="ad-shell">
     <header className="ad-top">
-      <div className="ad-brand"><a href="#/">더케이 스키스쿨</a><span>{title}</span></div>
+      <div className="ad-brand"><a href="#/">더케이스키스쿨</a><span>{title}</span></div>
       {nav}
       {actions}
     </header>
@@ -256,7 +256,7 @@ function Editor({ item, instructors, all, holidayCalendar, run, onClose }: { ite
       <Field label="리프트권">
         <Form.Select size="sm" value={liftHours} onChange={event => {
           const value = Number(event.target.value)
-          if (value === 0 || value === 3 || value === 4) setLiftHours(value)
+          if (isLiftHours(value)) setLiftHours(value)
         }}>
           {liftHours === 2 && <option value={2} disabled>기존 기록 (선택 불가)</option>}
           {liftHourOptions.map(value => <option key={value} value={value}>{value === 0 ? '필요 없음' : `${value}시간권`}</option>)}

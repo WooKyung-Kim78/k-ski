@@ -80,6 +80,7 @@ test('local date formatting preserves calendar components', () => {
 test('reservation shape validation rejects out-of-catalog values but keeps older requests readable', () => {
   assert.equal(isReservation(reservation), true)
   assert.equal(isReservation({ ...reservation, liftHours: 0 }), true, 'no lift ticket is a valid choice')
+  assert.equal(isReservation({ ...reservation, liftHours: 6 }), true, 'a six-hour lift ticket is a valid choice')
   assert.equal(isReservation({ ...reservation, liftHours: 2 }), true, 'legacy records with the removed lift ticket remain readable')
   assert.equal(isReservation({ ...reservation, startTime: '10:00', discipline: '', experience: '' }), true, 'requests saved before the change stay readable')
   for (const invalid of [null, {}, { ...reservation, students: 4 }, { ...reservation, hours: 5 }, { ...reservation, startTime: '9:00' }, { ...reservation, liftHours: 1 }, { ...reservation, equipment: 4 }, { ...reservation, helmet: 4 }, { ...reservation, discipline: 'snow' }, { ...reservation, studentKids: 'yes' }, { ...reservation, date: '2027-02-31' }, { ...reservation, status: 'unknown' }, { ...reservation, lessonPrice: '160000' }]) {

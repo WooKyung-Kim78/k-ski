@@ -12,7 +12,7 @@ export const allowedStarts: Record<LessonHours, readonly StartTime[]> = {
   4: ['09:00', '11:00', '13:00', '15:00'],
 }
 // 0 means no lift ticket is needed.
-export const liftHourOptions = [0, 3, 4] as const
+export const liftHourOptions = [0, 3, 4, 6] as const
 export const equipmentCounts = [0, 1, 2, 3] as const
 export const clothingCounts = [0, 1, 2, 3] as const
 export const helmetCounts = [0, 1, 2, 3] as const
