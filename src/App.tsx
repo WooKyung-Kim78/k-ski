@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { money } from './booking'
 import { BookingSection } from './reservation/BookingSection'
-import { contact, durations, flowSteps, intro, location, naverPlaceHref, priceCards, priceNotes, refundPolicy, sketches, smsHref, telHref, timetable, videoId } from './school'
+import { contact, durations, faqs, flowSteps, intro, location, naverPlaceHref, priceCards, priceNotes, refundPolicy, sketches, smsHref, telHref, timetable, videoId } from './school'
 import { useHydrated, useIsMobile } from './useIsMobile'
 
 const quoteHref = '#/quote'
@@ -11,6 +11,7 @@ const navItems: readonly { href: string; label: string; quote?: boolean }[] = [
   { href: '#prices', label: '강습·요금' },
   { href: '#booking', label: '견적 신청', quote: true },
   { href: '#location', label: '오시는 길' },
+  { href: '#faq', label: '자주 묻는 질문' },
   { href: '#contact', label: '문의' },
 ]
 
@@ -191,6 +192,16 @@ function App() {
               <div><h3>도착 시간</h3><p>{location.arrival}</p></div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section className="section faq" id="faq">
+        <div className="wrap">
+          <h2>자주 묻는 질문</h2>
+          <div className="faq-list">{faqs.map(item => <details key={item.q}>
+            <summary>{item.q}</summary>
+            <p>{item.a}</p>
+          </details>)}</div>
         </div>
       </section>
     </main>

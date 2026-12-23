@@ -153,6 +153,15 @@ h2{font-size:clamp(28px,3.6vw,40px)}
 .meet h3{font-family:var(--body);font-size:15px;font-weight:600;color:var(--muted);margin-bottom:4px}
 .meet p{margin:0;font-size:19px;font-weight:700}
 
+.faq{background:var(--frost)}
+.faq-list{margin-top:36px;display:grid;gap:12px}
+.faq details{background:#fff;border-radius:16px;box-shadow:0 0 0 1px var(--line) inset}
+.faq summary{cursor:pointer;list-style:none;padding:20px 56px 20px 24px;position:relative;font-weight:700;font-size:18px;line-height:1.5}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:'+';position:absolute;right:24px;top:50%;transform:translateY(-50%);font-size:26px;font-weight:500;color:var(--pink)}
+.faq details[open] summary::after{content:'\2212'}
+.faq details p{margin:0;padding:0 24px 22px;color:var(--muted);font-size:16px}
+
 .site-footer{background:#0E1D2F;color:#A7B9CB;padding:56px 0 48px;font-size:15px}
 .site-footer .top{display:flex;flex-wrap:wrap;gap:24px 64px;padding-bottom:28px;margin-bottom:24px;border-bottom:1px solid rgba(255,255,255,.12)}
 .site-footer .big{display:block;font-family:var(--display);font-weight:700;font-size:26px;color:#fff;text-decoration:none;margin-top:4px}
@@ -214,6 +223,9 @@ h2{font-size:clamp(28px,3.6vw,40px)}
   .flow h3{margin:0;align-self:center}
   .flow p{grid-column:1/-1;margin-top:8px}
   .meet p{font-size:16px}
+  .faq summary{font-size:16px;padding:18px 48px 18px 18px;letter-spacing:-.02em}
+  .faq summary::after{right:18px}
+  .faq details p{padding:0 18px 20px;font-size:15px}
   .contact-card .phone{font-size:7.6vw;white-space:nowrap}
   .address{font-size:clamp(19px,5.4vw,24px);letter-spacing:-.03em;text-wrap:balance}
   .sketch-grid{grid-template-columns:1fr;row-gap:22px}

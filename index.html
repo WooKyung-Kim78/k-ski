@@ -20,7 +20,59 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
     <script type="application/ld+json">
-      {"@context":"https://schema.org","@type":"SportsActivityLocation","name":"엘리시안 강촌 더케이스키스쿨","alternateName":"더케이스키스쿨","url":"https://thek-ski.com/","image":"https://thek-ski.com/og-image.jpg","telephone":"010-4920-5872","address":{"@type":"PostalAddress","streetAddress":"남산면 북한강변길 688 엘리시안 강촌","addressLocality":"춘천시","addressRegion":"강원","addressCountry":"KR"},"geo":{"@type":"GeoCoordinates","latitude":37.8030921,"longitude":127.6373431},"hasMap":"https://map.naver.com/p/entry/place/1077121166","description":"엘리시안 강촌 유아·초등·성인 1:1~1:3 소수 정예 스키레슨·스키강습"}
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SportsActivityLocation",
+            "@id": "https://thek-ski.com/#organization",
+            "name": "엘리시안 강촌 더케이스키스쿨",
+            "alternateName": ["더케이스키스쿨", "THE K SKISCHOOL"],
+            "url": "https://thek-ski.com/",
+            "image": "https://thek-ski.com/og-image.jpg",
+            "telephone": "+82-10-4920-5872",
+            "foundingDate": "2009",
+            "description": "엘리시안 강촌 유아·초등·성인 1:1~1:3 소수 정예 스키레슨·스키강습",
+            "address": {
+              "@type": "PostalAddress",
+              "streetAddress": "남산면 북한강변길 688 엘리시안 강촌 스키하우스 1층 정문 앞",
+              "addressLocality": "춘천시",
+              "addressRegion": "강원특별자치도",
+              "addressCountry": "KR"
+            },
+            "geo": { "@type": "GeoCoordinates", "latitude": 37.8030921, "longitude": 127.6373431 },
+            "hasMap": "https://map.naver.com/p/entry/place/1077121166",
+            "sameAs": ["https://map.naver.com/p/entry/place/1077121166"],
+            "hasOfferCatalog": {
+              "@type": "OfferCatalog",
+              "name": "스키 강습 요금 (주중 팀 기준, 주말·공휴일 1인당 10,000원 추가)",
+              "itemListElement": [
+                { "@type": "Offer", "name": "1:1 강습 2시간", "price": "160000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:1 강습 3시간", "price": "240000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:1 강습 4시간", "price": "300000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:2 강습 2시간", "price": "200000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:2 강습 3시간", "price": "280000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:2 강습 4시간", "price": "360000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:3 강습 2시간", "price": "240000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:3 강습 3시간", "price": "330000", "priceCurrency": "KRW" },
+                { "@type": "Offer", "name": "1:3 강습 4시간", "price": "390000", "priceCurrency": "KRW" }
+              ]
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://thek-ski.com/#faq",
+            "mainEntity": [
+              { "@type": "Question", "name": "엘리시안 강촌 스키 강습은 어떤 형태로 진행되나요?", "acceptedAnswer": { "@type": "Answer", "text": "1:1, 1:2, 1:3 소수 정예 팀 강습으로 운영되며, 2시간·3시간·4시간 코스를 선택할 수 있습니다. 강습비에는 패찰, 보험, 헬멧이 포함됩니다." } },
+              { "@type": "Question", "name": "강습 요금은 얼마이고 주말 추가금이 있나요?", "acceptedAnswer": { "@type": "Answer", "text": "주중 기준 1:1은 2시간 160,000원·3시간 240,000원·4시간 300,000원, 1:2는 200,000원·280,000원·360,000원, 1:3은 240,000원·330,000원·390,000원입니다. 주말과 공휴일에는 1인당 10,000원이 추가됩니다." } },
+              { "@type": "Question", "name": "리프트권, 장비, 의류도 강습비에 포함되나요?", "acceptedAnswer": { "@type": "Answer", "text": "아니요. 리프트권(3시간·4시간·6시간권 선택)과 장비·의류 렌탈은 별도입니다. 렌탈 및 단체 강습은 전화(010-4920-5872)로 안내해 드립니다." } },
+              { "@type": "Question", "name": "강습 시간표와 야간 강습 가능 시간이 궁금해요.", "acceptedAnswer": { "@type": "Answer", "text": "2시간 기준 1교시(09:00–11:00), 2교시(11:00–13:00), 3교시(13:00–15:00), 4교시(15:00–17:00), 5교시 야간(18:30–이후)이 있습니다. 3시간은 13:00·18:30 시작, 4시간은 09:00~15:00 시작만 가능하며 주간 슬로프는 17시에 마감합니다." } },
+              { "@type": "Question", "name": "어디서 만나고 몇 시까지 가야 하나요?", "acceptedAnswer": { "@type": "Answer", "text": "강원 춘천시 남산면 북한강변길 688 엘리시안 강촌 스키하우스 1층 정문 앞(챌린지하우스 아님)에서 만나며, 강습 시작 최소 40분 전까지 도착해 주세요." } },
+              { "@type": "Question", "name": "취소·환불 및 날짜 변경 규정은 어떻게 되나요?", "acceptedAnswer": { "@type": "Answer", "text": "이용일 3일 전까지 100% 환불 및 날짜 변경 1회가 가능하고, 2일 전부터는 환불이 어렵습니다. 강습 시작 후 중도 취소·지각 및 수령 완료된 리프트권·렌탈은 환불되지 않습니다." } }
+            ]
+          }
+        ]
+      }
     </script>
     <title>엘리시안 강촌 스키레슨·어린이 1:1 강습 | 더케이스키스쿨</title>
     <style>html[data-route] #root{visibility:hidden}</style>
